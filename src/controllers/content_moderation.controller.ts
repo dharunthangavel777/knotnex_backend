@@ -72,16 +72,14 @@ export class ContentModerationController {
         );
       }
 
-      const result = await ContentModerationService.moderateContent(
+      const result = await ContentModerationService.moderateContent({
         adminId,
-        action,
-        {
-          entityType,
-          id,
-          feedback: feedback || rejectionReason || changesRequested,
-          rejectionReason: rejectionReason || feedback,
-        }
-      );
+        action: action as any,
+        entityType,
+        id,
+        feedback: feedback || rejectionReason || changesRequested,
+        rejectionReason: rejectionReason || feedback,
+      });
 
       return ApiResponse.success(res, result, `Content successfully marked as ${result.approvalStatus}`);
     } catch (error: any) {
@@ -103,6 +101,7 @@ export class ContentModerationController {
       const {
         tab = 'pending',
         entityType,
+        type,
         search,
         page = '1',
         limit = '20',
@@ -110,7 +109,7 @@ export class ContentModerationController {
 
       const results = await ContentModerationService.listOrgSubmissions(orgId, {
         tab: tab as any,
-        entityType: entityType as any,
+        type: (type || entityType) as any,
         search,
         page: parseInt(page, 10) || 1,
         limit: parseInt(limit, 10) || 20,
