@@ -1,11 +1,18 @@
 import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
+import { ContentModerationController } from '../controllers/content_moderation.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { requireAdmin } from '../middleware/role.middleware';
 
 const router = Router();
 
 router.use(authenticate, requireAdmin);
+
+// ─── Centralized Content Moderation & Approvals Workflow ───────────────────────
+router.get('/moderation/submissions', ContentModerationController.listAdminSubmissions);
+router.get('/moderation/submissions/:entityType/:id', ContentModerationController.getSubmissionDetails);
+router.post('/moderation/submissions/:entityType/:id/action', ContentModerationController.moderateSubmission);
+router.patch('/moderation/submissions/:entityType/:id', ContentModerationController.moderateSubmission);
 
 router.get('/users', AdminController.listAllUsers);
 router.get('/users/:id', AdminController.getUserDetails);

@@ -63,7 +63,7 @@ export class CampaignService {
         SELECT c.*, o.name as organization_name, o.logo_url as organization_logo, o.is_verified as org_is_verified
         FROM org_campaigns c
         LEFT JOIN organizations o ON c.org_id = o.id
-        WHERE (c.status = 'active' OR c.status IS NULL)
+        WHERE (c.approval_status = 'APPROVED' OR (c.approval_status IS NULL AND (c.status = 'active' OR c.status IS NULL)))
       `;
       const params: any[] = [];
 

@@ -170,11 +170,11 @@ export class EventService {
           venue_name, address, district, state, google_maps_link,
           meeting_platform, meeting_link, wheelchair_accessible, sign_language,
           braille_material, capacity, is_free, ticket_price, status, eligibility,
-          sponsors, gallery, contact_email, is_verified
+          sponsors, gallery, contact_email, is_verified, approval_status, submitted_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
           $17, $18, $19, $20, $21, $22, $23, $24, $25, $26, $27, $28, $29, $30, $31,
-          $32, $33, $34, $35
+          $32, $33, $34, $35, $36, NOW()
         ) RETURNING *`,
         [
           orgId,
@@ -206,16 +206,23 @@ export class EventService {
           data.capacity || null,
           isFree,
           ticketPrice,
-          initialStatus,
+          EventStatus.PENDING_VERIFICATION,
           data.eligibility || [],
           JSON.stringify(data.sponsors || []),
           data.gallery || [],
           data.contactEmail || null,
-          initialStatus === EventStatus.PUBLISHED,
+          false,
+          'PENDING_APPROVAL',
         ]
       );
 
       const created = res.rows[0];
+      await query(
+        `INSERT INTO content_moderation_history (
+          content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [created.id, 'event', validOrgId, validUserId, 'DRAFT', 'PENDING_APPROVAL', 'submit', 'Event created and submitted for admin review']
+      ).catch(() => {});
       inMemoryEvents.unshift(created);
       return created;
     } catch (err: any) {
@@ -268,6 +275,10 @@ export class EventService {
     if (targetOrgId) {
       conditions.push(`e.org_id = $${idx++}`);
       values.push(targetOrgId);
+    } else if (!params.status) {
+      // Public User App listing: STRICTLY enforce admin-approved & published content only
+      conditions.push(`(e.approval_status = 'APPROVED' OR (e.approval_status IS NULL AND e.is_verified = true))`);
+      conditions.push(`e.status IN ('published', 'upcoming', 'ongoing')`);
     }
 
     if (params.category && params.category !== 'all') {

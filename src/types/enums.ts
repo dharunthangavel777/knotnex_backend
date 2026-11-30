@@ -119,3 +119,14 @@ export enum MessageType {
   PROFILE = 'profile',
   POST = 'post',
 }
+
+export enum ContentApprovalStatus {
+  DRAFT = 'DRAFT',
+  PENDING_APPROVAL = 'PENDING_APPROVAL',
+  APPROVED = 'APPROVED',
+  REJECTED = 'REJECTED',
+  CHANGES_REQUESTED = 'CHANGES_REQUESTED',
+  UNPUBLISHED = 'UNPUBLISHED',
+  SUSPENDED = 'SUSPENDED',
+  ARCHIVED = 'ARCHIVED',
+}

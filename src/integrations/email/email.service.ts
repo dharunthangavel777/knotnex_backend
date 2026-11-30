@@ -273,7 +273,7 @@ export class EmailService {
   static async sendContentApprovalNotification(
     to: string,
     name: string,
-    contentType: 'event' | 'job' | 'scheme',
+    contentType: 'event' | 'job' | 'scheme' | 'campaign',
     title: string,
     status: 'approved' | 'rejected',
     reason?: string

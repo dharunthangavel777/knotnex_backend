@@ -115,8 +115,8 @@ export class ReminderSchedulerService {
          FROM event_registrations r
          JOIN events e ON r.event_id = e.id
          WHERE r.status = 'confirmed'
-           AND (r.check_in_status IS NULL OR r.check_in_status = FALSE)
-           AND e.status = 'published'
+           AND r.checked_in_at IS NULL
+           AND (e.status = 'published' OR e.approval_status = 'APPROVED')
            AND e.event_date BETWEEN NOW() + INTERVAL '1 hour 30 minutes' AND NOW() + INTERVAL '2 hours 30 minutes'
            AND NOT EXISTS (
              SELECT 1 FROM notifications n 
@@ -161,8 +161,8 @@ export class ReminderSchedulerService {
         `SELECT si.user_id, s.id as scheme_id, s.title as scheme_title
          FROM saved_items si
          JOIN schemes s ON si.item_id = s.id
-         WHERE s.status = 'published'
-           AND s.deadline BETWEEN NOW() + INTERVAL '47 hours' AND NOW() + INTERVAL '49 hours'
+         WHERE (s.status = 'published' OR s.approval_status = 'APPROVED')
+           AND s.application_deadline BETWEEN NOW() + INTERVAL '47 hours' AND NOW() + INTERVAL '49 hours'
            AND NOT EXISTS (
              SELECT 1 FROM notifications n 
              WHERE n.user_id = si.user_id 

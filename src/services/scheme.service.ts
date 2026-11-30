@@ -102,10 +102,10 @@ export class SchemeService {
           description, eligibility_criteria, benefits, documents_required,
           application_deadline, official_portal_url, status,
           grant_amount, funding_amount, process_steps, faqs, support_email, support_phone,
-          cover_url, region, metadata, is_verified
+          cover_url, region, metadata, is_verified, approval_status, submitted_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19,
-          $20, $21, $22, $23
+          $20, $21, $22, $23, $24, NOW()
         ) RETURNING *`,
         [
           targetOrgId,
@@ -120,7 +120,7 @@ export class SchemeService {
           data.documentsRequired || data.requirements || data.documents || [],
           data.applicationDeadline || data.deadline || null,
           data.officialPortalUrl || data.portalUrl || null,
-          initialStatus,
+          'draft',
           grantAmount,
           fundingAmount,
           processSteps,
@@ -130,11 +130,18 @@ export class SchemeService {
           coverUrl,
           region,
           metadata,
-          initialStatus === SchemeStatus.ACTIVE,
+          false,
+          'PENDING_APPROVAL',
         ]
       );
 
       const created = res.rows[0];
+      await query(
+        `INSERT INTO content_moderation_history (
+          content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [created.id, 'scheme', targetOrgId, targetUserId, 'DRAFT', 'PENDING_APPROVAL', 'submit', 'Scheme created and submitted for admin review']
+      ).catch(() => {});
       inMemorySchemes.unshift(created);
       return formatSchemeResponse(created);
     } catch (dbErr: any) {
@@ -209,7 +216,8 @@ export class SchemeService {
       conditions.push(`s.status = $${idx++}`);
       values.push(params.status);
     } else if (!targetOrgId) {
-      conditions.push(`(s.is_verified = true AND s.status = 'active')`);
+      // Public User App listing: STRICTLY enforce admin-approved schemes only
+      conditions.push(`((s.approval_status = 'APPROVED' OR (s.approval_status IS NULL AND s.is_verified = true)) AND s.status = 'active')`);
     }
     if (params.search) {
       conditions.push(`(s.title ILIKE $${idx} OR s.description ILIKE $${idx} OR s.provider_name ILIKE $${idx})`);

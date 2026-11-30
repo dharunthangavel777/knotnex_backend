@@ -146,7 +146,7 @@ export function buildOrgVerificationRejectedEmail(
 export function buildContentApprovalEmail(
   to: string,
   name: string,
-  contentType: 'event' | 'job' | 'scheme',
+  contentType: 'event' | 'job' | 'scheme' | 'campaign',
   contentTitle: string,
   status: 'approved' | 'rejected',
   reason?: string

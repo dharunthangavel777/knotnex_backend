@@ -573,12 +573,19 @@ export class OrganizationService {
 
     try {
       const res = await query(
-        `INSERT INTO org_campaigns (org_id, title, goal, audience, description, spend, reach, conversions)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+        `INSERT INTO org_campaigns (org_id, title, goal, audience, description, spend, reach, conversions, approval_status, status, submitted_at)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, 'PENDING_APPROVAL', 'draft', NOW())
          RETURNING *`,
         [orgId, title, goal, audience, desc, spend, reach, conversions]
       );
-      return res.rows[0];
+      const created = res.rows[0];
+      await query(
+        `INSERT INTO content_moderation_history (
+          content_id, content_type, org_id, previous_status, new_status, action, admin_feedback
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7)`,
+        [created.id, 'campaign', orgId, 'DRAFT', 'PENDING_APPROVAL', 'submit', 'Campaign created and submitted for admin review']
+      ).catch(() => {});
+      return created;
     } catch {
       const newCamp = {
         id: `camp-${Date.now()}`,
@@ -590,7 +597,8 @@ export class OrganizationService {
         spend,
         reach,
         conversions,
-        status: 'active',
+        status: 'draft',
+        approval_status: 'PENDING_APPROVAL',
         created_at: new Date().toISOString()
       };
       inMemoryOrgCampaigns.unshift(newCamp);

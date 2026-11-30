@@ -1,5 +1,6 @@
 import { Router } from 'express';
 import { OrganizationController } from '../controllers/organization.controller';
+import { ContentModerationController } from '../controllers/content_moderation.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.middleware';
 import { requireOrgOrAdmin, requireOrganizationOwnership } from '../middleware/role.middleware';
 import { validate } from '../middleware/validator.middleware';
@@ -28,5 +29,9 @@ router.delete('/:id/campaigns/:campaignId', authenticate, requireOrganizationOwn
 router.get('/:id/achievements', optionalAuthenticate, OrganizationController.getOrgAchievements);
 router.post('/:id/achievements', authenticate, requireOrganizationOwnership('id'), OrganizationController.createOrgAchievement);
 router.delete('/:id/achievements/:achId', authenticate, requireOrganizationOwnership('id'), OrganizationController.deleteOrgAchievement);
+
+// Content Submissions & Moderation Workflow
+router.get('/:id/content-submissions', authenticate, requireOrganizationOwnership('id'), ContentModerationController.listOrgSubmissions);
+router.post('/:id/content-submissions/:entityType/:id/submit', authenticate, requireOrganizationOwnership('id'), ContentModerationController.submitForApproval);
 
 export default router;

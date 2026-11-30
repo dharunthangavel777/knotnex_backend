@@ -119,10 +119,11 @@ export class JobService {
           org_id, created_by, title, department, type, location_type, location,
           description, requirements, responsibilities, disability_accommodations,
           min_salary, max_salary, currency, experience_level, education_level,
-          deadline, status, is_verified, benefits, recruiter_info, application_form_config, faqs
+          deadline, status, is_verified, benefits, recruiter_info, application_form_config, faqs,
+          approval_status, submitted_at
         ) VALUES (
           $1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16,
-          $17, $18, $19, $20, $21, $22, $23
+          $17, $18, $19, $20, $21, $22, $23, $24, NOW()
         ) RETURNING *`,
         [
           targetOrgId,
@@ -142,16 +143,23 @@ export class JobService {
           data.experienceLevel || data.experience || null,
           data.educationLevel || data.education || null,
           data.deadline || null,
-          initialStatus,
-          initialStatus === JobStatus.OPEN,
+          'draft',
+          false,
           benefits,
           recruiterInfo,
           formConfig,
           faqs,
+          'PENDING_APPROVAL',
         ]
       );
 
       const created = res.rows[0];
+      await query(
+        `INSERT INTO content_moderation_history (
+          content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+        ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+        [created.id, 'job', targetOrgId, targetUserId, 'DRAFT', 'PENDING_APPROVAL', 'submit', 'Job created and submitted for admin review']
+      ).catch(() => {});
       inMemoryJobs.unshift(created);
       return formatJobResponse(created);
     } catch (err: any) {
@@ -218,7 +226,8 @@ export class JobService {
         conditions.push(`j.status = $${idx++}`);
         values.push(params.status);
       } else if (!targetOrgId) {
-        conditions.push(`(j.is_verified = true AND j.status = 'open')`);
+        // Public User App listing: STRICTLY enforce admin-approved jobs only
+        conditions.push(`((j.approval_status = 'APPROVED' OR (j.approval_status IS NULL AND j.is_verified = true)) AND j.status = 'open')`);
       }
       if (targetOrgId) {
         conditions.push(`j.org_id = $${idx++}`);
