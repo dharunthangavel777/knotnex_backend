@@ -217,7 +217,7 @@ export class SchemeService {
       values.push(params.status);
     } else if (!targetOrgId) {
       // Public User App listing: STRICTLY enforce admin-approved schemes only
-      conditions.push(`((s.approval_status = 'APPROVED' OR (s.approval_status IS NULL AND s.is_verified = true)) AND s.status = 'active')`);
+      conditions.push(`(s.approval_status = 'APPROVED' OR s.is_verified = true) AND s.status = 'active'`);
     }
     if (params.search) {
       conditions.push(`(s.title ILIKE $${idx} OR s.description ILIKE $${idx} OR s.provider_name ILIKE $${idx})`);

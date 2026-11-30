@@ -989,9 +989,9 @@ export class AdminService {
   static async listPendingContent() {
     try {
       const [eventsRes, jobsRes, schemesRes] = await Promise.all([
-        query(`SELECT e.*, o.name as org_name, o.logo_url as org_logo FROM events e LEFT JOIN organizations o ON e.org_id = o.id WHERE e.status = 'pending_verification' ORDER BY e.created_at DESC`),
-        query(`SELECT j.*, o.name as org_name, o.logo_url as org_logo FROM jobs j LEFT JOIN organizations o ON j.org_id = o.id WHERE j.status = 'pending_verification' ORDER BY j.created_at DESC`),
-        query(`SELECT s.*, o.name as org_name, o.logo_url as org_logo FROM schemes s LEFT JOIN organizations o ON s.org_id = o.id WHERE s.status = 'pending_verification' ORDER BY s.created_at DESC`),
+        query(`SELECT e.*, o.name as org_name, o.logo_url as org_logo FROM events e LEFT JOIN organizations o ON e.org_id = o.id WHERE (e.approval_status = 'PENDING_APPROVAL' OR e.status = 'pending_verification') AND e.status != 'rejected' ORDER BY e.created_at DESC`),
+        query(`SELECT j.*, o.name as org_name, o.logo_url as org_logo FROM jobs j LEFT JOIN organizations o ON j.org_id = o.id WHERE (j.approval_status = 'PENDING_APPROVAL' OR j.status = 'pending_verification') AND j.status != 'rejected' ORDER BY j.created_at DESC`),
+        query(`SELECT s.*, o.name as org_name, o.logo_url as org_logo FROM schemes s LEFT JOIN organizations o ON s.org_id = o.id WHERE (s.approval_status = 'PENDING_APPROVAL' OR s.status = 'pending_verification') AND s.status != 'rejected' ORDER BY s.created_at DESC`),
       ]);
       return {
         events: eventsRes.rows,
@@ -1020,12 +1020,21 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE events 
-         SET status = 'published', is_verified = true, verified_at = NOW(), verified_by = $1, rejection_reason = NULL, updated_at = NOW()
+         SET status = 'published', is_verified = true, approval_status = 'APPROVED',
+             verified_at = NOW(), verified_by = $1, reviewed_at = NOW(), reviewed_by = $1,
+             admin_feedback = 'Event approved and published to mobile app', rejection_reason = NULL, updated_at = NOW()
          WHERE id = $2 RETURNING *`,
         [reviewerId, eventId]
       );
       if (res.rows.length > 0) {
         const ev = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [ev.id, 'event', ev.org_id, reviewerId, 'PENDING_APPROVAL', 'APPROVED', 'approve', 'Event verified and published']
+        ).catch(() => {});
+
         if (ev.created_by) {
           await NotificationService.createNotification(
             ev.created_by,
@@ -1070,12 +1079,20 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE events 
-         SET status = 'rejected', is_verified = false, rejection_reason = $1, updated_at = NOW()
-         WHERE id = $2 RETURNING *`,
-        [reason || 'Content does not meet publication standards', eventId]
+         SET status = 'rejected', is_verified = false, approval_status = 'REJECTED',
+             rejection_reason = $1, admin_feedback = $1, reviewed_at = NOW(), reviewed_by = $2, updated_at = NOW()
+         WHERE id = $3 RETURNING *`,
+        [reason || 'Content does not meet publication standards', reviewerId, eventId]
       );
       if (res.rows.length > 0) {
         const ev = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [ev.id, 'event', ev.org_id, reviewerId, 'PENDING_APPROVAL', 'REJECTED', 'reject', reason || 'Event rejected']
+        ).catch(() => {});
+
         if (ev.created_by) {
           await NotificationService.createNotification(
             ev.created_by,
@@ -1121,12 +1138,21 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE jobs 
-         SET status = 'open', is_verified = true, verified_at = NOW(), verified_by = $1, rejection_reason = NULL, updated_at = NOW()
+         SET status = 'open', is_verified = true, approval_status = 'APPROVED',
+             verified_at = NOW(), verified_by = $1, reviewed_at = NOW(), reviewed_by = $1,
+             admin_feedback = 'Job approved and published to applicants', rejection_reason = NULL, updated_at = NOW()
          WHERE id = $2 RETURNING *`,
         [reviewerId, jobId]
       );
       if (res.rows.length > 0) {
         const job = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [job.id, 'job', job.org_id, reviewerId, 'PENDING_APPROVAL', 'APPROVED', 'approve', 'Job verified and published']
+        ).catch(() => {});
+
         if (job.created_by) {
           await NotificationService.createNotification(
             job.created_by,
@@ -1171,12 +1197,20 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE jobs 
-         SET status = 'rejected', is_verified = false, rejection_reason = $1, updated_at = NOW()
-         WHERE id = $2 RETURNING *`,
-        [reason || 'Job requirements require revisions', jobId]
+         SET status = 'rejected', is_verified = false, approval_status = 'REJECTED',
+             rejection_reason = $1, admin_feedback = $1, reviewed_at = NOW(), reviewed_by = $2, updated_at = NOW()
+         WHERE id = $3 RETURNING *`,
+        [reason || 'Job requirements require revisions', reviewerId, jobId]
       );
       if (res.rows.length > 0) {
         const job = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [job.id, 'job', job.org_id, reviewerId, 'PENDING_APPROVAL', 'REJECTED', 'reject', reason || 'Job rejected']
+        ).catch(() => {});
+
         if (job.created_by) {
           await NotificationService.createNotification(
             job.created_by,
@@ -1222,12 +1256,21 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE schemes 
-         SET status = 'active', is_verified = true, verified_at = NOW(), verified_by = $1, rejection_reason = NULL, updated_at = NOW()
+         SET status = 'active', is_verified = true, approval_status = 'APPROVED',
+             verified_at = NOW(), verified_by = $1, reviewed_at = NOW(), reviewed_by = $1,
+             admin_feedback = 'Scheme approved and published live', rejection_reason = NULL, updated_at = NOW()
          WHERE id = $2 RETURNING *`,
         [reviewerId, schemeId]
       );
       if (res.rows.length > 0) {
         const scheme = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [scheme.id, 'scheme', scheme.org_id, reviewerId, 'PENDING_APPROVAL', 'APPROVED', 'approve', 'Scheme verified and published']
+        ).catch(() => {});
+
         if (scheme.created_by) {
           await NotificationService.createNotification(
             scheme.created_by,
@@ -1272,12 +1315,20 @@ export class AdminService {
     try {
       const res = await query(
         `UPDATE schemes 
-         SET status = 'rejected', is_verified = false, rejection_reason = $1, updated_at = NOW()
-         WHERE id = $2 RETURNING *`,
-        [reason || 'Welfare criteria require review', schemeId]
+         SET status = 'rejected', is_verified = false, approval_status = 'REJECTED',
+             rejection_reason = $1, admin_feedback = $1, reviewed_at = NOW(), reviewed_by = $2, updated_at = NOW()
+         WHERE id = $3 RETURNING *`,
+        [reason || 'Welfare criteria require review', reviewerId, schemeId]
       );
       if (res.rows.length > 0) {
         const scheme = res.rows[0];
+        await query(
+          `INSERT INTO content_moderation_history (
+            content_id, content_type, org_id, admin_id, previous_status, new_status, action, admin_feedback
+          ) VALUES ($1, $2, $3, $4, $5, $6, $7, $8)`,
+          [scheme.id, 'scheme', scheme.org_id, reviewerId, 'PENDING_APPROVAL', 'REJECTED', 'reject', reason || 'Scheme rejected']
+        ).catch(() => {});
+
         if (scheme.created_by) {
           await NotificationService.createNotification(
             scheme.created_by,

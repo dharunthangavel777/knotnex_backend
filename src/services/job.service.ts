@@ -227,7 +227,7 @@ export class JobService {
         values.push(params.status);
       } else if (!targetOrgId) {
         // Public User App listing: STRICTLY enforce admin-approved jobs only
-        conditions.push(`((j.approval_status = 'APPROVED' OR (j.approval_status IS NULL AND j.is_verified = true)) AND j.status = 'open')`);
+        conditions.push(`(j.approval_status = 'APPROVED' OR j.is_verified = true) AND j.status = 'open'`);
       }
       if (targetOrgId) {
         conditions.push(`j.org_id = $${idx++}`);

@@ -277,7 +277,7 @@ export class EventService {
       values.push(targetOrgId);
     } else if (!params.status) {
       // Public User App listing: STRICTLY enforce admin-approved & published content only
-      conditions.push(`(e.approval_status = 'APPROVED' OR (e.approval_status IS NULL AND e.is_verified = true))`);
+      conditions.push(`(e.approval_status = 'APPROVED' OR e.is_verified = true)`);
       conditions.push(`e.status IN ('published', 'upcoming', 'ongoing')`);
     }
 
