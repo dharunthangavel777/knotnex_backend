@@ -1,6 +1,6 @@
 {
   "name": "knotnex-backend",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Production Unified Backend API for Knotnex Platform (Mobile, Org Dashboard & Admin Panel)",
   "main": "dist/server.js",
   "scripts": {
