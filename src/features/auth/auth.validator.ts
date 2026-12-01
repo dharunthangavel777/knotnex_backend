@@ -137,3 +137,15 @@ export const adminVerifyOtpSchema = z.object({
     otp: z.string().min(4, 'OTP code must be at least 4 digits').max(10, 'Invalid OTP code length'),
   }),
 });
+
+// ─── Organization Web Portal Independent Login Schema ───────────────────────
+export const orgWebLoginSchema = z.object({
+  body: z.object({
+    identifier: z.string().trim().min(1, 'Organization ID or registered email is required').optional(),
+    email: z.string().trim().min(1, 'Organization ID or registered email is required').optional(),
+    password: z.string().min(1, 'Password is required'),
+    rememberMe: z.boolean().optional(),
+  }).refine(data => !!(data.identifier || data.email), {
+    message: 'Organization ID or registered email is required',
+  }),
+});

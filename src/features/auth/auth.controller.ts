@@ -1,8 +1,49 @@
 import { Request, Response } from 'express';
 import { AuthService } from './auth.service';
-import { SsoService } from '../../services/sso.service';
 import { ApiResponse } from '../../utils/response.util';
 import { logger } from '../../config/logger';
+import { config } from '../../config';
+
+const parseCookie = (cookieHeader: string | undefined, name: string): string | null => {
+  if (!cookieHeader) return null;
+  for (const part of cookieHeader.split(';')) {
+    const idx = part.indexOf('=');
+    if (idx === -1) continue;
+    if (part.slice(0, idx).trim() === name) {
+      return decodeURIComponent(part.slice(idx + 1).trim());
+    }
+  }
+  return null;
+};
+
+const getCookieOptions = (maxAgeMs: number) => ({
+  httpOnly: true,
+  secure: config.isProduction,
+  sameSite: (config.isProduction ? 'none' : 'lax') as 'none' | 'lax',
+  path: '/api',
+  maxAge: maxAgeMs,
+});
+
+const setOrgAuthCookies = (
+  res: Response,
+  tokens: { accessToken: string; refreshToken: string },
+  rememberMe: boolean = true
+) => {
+  res.cookie('knotnex_org_access', tokens.accessToken, getCookieOptions(60 * 60 * 1000));
+  const refreshMaxAge = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 24 * 60 * 60 * 1000;
+  res.cookie('knotnex_org_refresh', tokens.refreshToken, getCookieOptions(refreshMaxAge));
+};
+
+const clearOrgAuthCookies = (res: Response) => {
+  const clearOpts = {
+    httpOnly: true,
+    secure: config.isProduction,
+    sameSite: (config.isProduction ? 'none' : 'lax') as 'none' | 'lax',
+    path: '/api',
+  };
+  res.clearCookie('knotnex_org_access', clearOpts);
+  res.clearCookie('knotnex_org_refresh', clearOpts);
+};
 
 export class AuthController {
 
@@ -176,29 +217,90 @@ export class AuthController {
     }
   }
 
-  // POST /auth/sso-exchange
-  static async ssoExchange(req: Request, res: Response) {
+  // POST /auth/org/login — Independent Organization Web Portal Login
+  static async orgWebLogin(req: Request, res: Response) {
     try {
-      const userId = (req as any).user?.id;
-      const { orgId } = req.body || {};
-      const result = await SsoService.createExchangeCode(userId, orgId);
-      return ApiResponse.success(res, result, 'SSO code generated');
+      const identifier = (req.body.identifier || req.body.email || '').trim();
+      const { password, rememberMe = true } = req.body;
+      const ipAddress = req.ip || req.headers['x-forwarded-for']?.toString() || '';
+      const userAgent = req.headers['user-agent'] || '';
+
+      const result = await AuthService.orgWebLogin({
+        identifier,
+        password,
+        ipAddress,
+        userAgent,
+      });
+
+      setOrgAuthCookies(res, result.tokens, Boolean(rememberMe));
+      return ApiResponse.success(res, result, 'Organization signed in successfully.');
     } catch (error: any) {
-      logger.warn('[AuthController] ssoExchange error', { error: error.message });
-      return ApiResponse.error(res, error.message, 400, 'SSO_EXCHANGE_FAILED');
+      logger.warn('[AuthController] orgWebLogin error', { error: error.message });
+      const status = error.statusCode || 401;
+      const code = error.code || 'ORG_LOGIN_FAILED';
+      return ApiResponse.error(res, error.message, status, code);
     }
   }
 
-  // POST /auth/sso-verify
-  static async ssoVerify(req: Request, res: Response) {
+  // GET /auth/org/session — Validate current independent web session
+  static async orgWebSession(req: Request, res: Response) {
     try {
-      const { code } = req.body;
-      const result = await SsoService.verifyExchangeCode(code);
-      return ApiResponse.success(res, result, 'SSO authenticated successfully');
+      const userId = (req as any).user?.id;
+      if (!userId) {
+        return ApiResponse.error(res, 'Authentication required', 401, 'UNAUTHORIZED');
+      }
+      const result = await AuthService.getOrgWebSession(userId);
+      return ApiResponse.success(res, result, 'Organization session verified.');
     } catch (error: any) {
-      logger.warn('[AuthController] ssoVerify error', { error: error.message });
-      return ApiResponse.error(res, error.message, 401, 'SSO_VERIFICATION_FAILED');
+      logger.warn('[AuthController] orgWebSession error', { error: error.message });
+      const status = error.statusCode || 401;
+      return ApiResponse.error(res, error.message, status, error.code || 'ORG_SESSION_INVALID');
     }
+  }
+
+  // POST /auth/org/refresh — Refresh independent web session via HTTP-only cookie or token
+  static async orgWebRefresh(req: Request, res: Response) {
+    try {
+      const refreshToken = parseCookie(req.headers.cookie, 'knotnex_org_refresh') || req.body?.refreshToken;
+      if (!refreshToken) {
+        clearOrgAuthCookies(res);
+        return ApiResponse.error(res, 'Refresh token missing. Please sign in again.', 401, 'REFRESH_TOKEN_MISSING');
+      }
+
+      const refreshed = await AuthService.refreshTokens(refreshToken);
+      const organization = await AuthService.verifyOrganizationAccessForUser(
+        refreshed.user.id,
+        refreshed.user.role
+      );
+      setOrgAuthCookies(res, refreshed.tokens, true);
+      return ApiResponse.success(
+        res,
+        { ...refreshed, organization },
+        'Organization session refreshed.'
+      );
+    } catch (error: any) {
+      clearOrgAuthCookies(res);
+      logger.warn('[AuthController] orgWebRefresh error', { error: error.message });
+      const status = error.statusCode || 401;
+      return ApiResponse.error(res, error.message, status, error.code || 'ORG_REFRESH_FAILED');
+    }
+  }
+
+  // POST /auth/org/logout — Server-side session revocation + HTTP-only cookie clear
+  static async orgWebLogout(req: Request, res: Response) {
+    try {
+      const refreshToken = parseCookie(req.headers.cookie, 'knotnex_org_refresh') || req.body?.refreshToken;
+      if (refreshToken) {
+        await AuthService.logout(refreshToken).catch(() => {});
+      }
+      const userId = (req as any).user?.id || null;
+      await AuthService.logOrgAuthAudit(userId, 'ORG_WEB_LOGOUT', {
+        ipAddress: req.ip || '',
+      });
+    } finally {
+      clearOrgAuthCookies(res);
+    }
+    return ApiResponse.success(res, { loggedOut: true }, 'Logged out successfully.');
   }
 
   // POST /auth/admin/send-otp

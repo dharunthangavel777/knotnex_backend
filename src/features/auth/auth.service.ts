@@ -853,4 +853,281 @@ export class AuthService {
     };
   }
 
+  // ─── Independent Organization Web Portal Authentication ───────────────────
+
+  /**
+   * Authenticates an organization administrator directly from org.knotnex.com
+   * using Organization ID / Slug / Registered Email + Password.
+   */
+  static async orgWebLogin(params: {
+    identifier: string;
+    password: string;
+    ipAddress?: string;
+    userAgent?: string;
+  }): Promise<AuthResponse & { organization: any }> {
+    const identifier = params.identifier.trim();
+    const isEmail = identifier.includes('@');
+    const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
+
+    let dbUser: any = null;
+    let resolvedOrgByIdentifier: any = null;
+
+    if (isEmail) {
+      const res = await query(
+        `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, password_hash, category_selection_completed, created_at
+         FROM users WHERE LOWER(email) = LOWER($1) LIMIT 1`,
+        [identifier]
+      );
+      if (res.rowCount && res.rowCount > 0) dbUser = res.rows[0];
+    } else if (isUuid) {
+      // Try resolving as Organization ID first, then User ID
+      const orgLookup = await query(`SELECT * FROM organizations WHERE id = $1 LIMIT 1`, [identifier]);
+      if (orgLookup.rowCount && orgLookup.rowCount > 0) {
+        resolvedOrgByIdentifier = orgLookup.rows[0];
+        if (resolvedOrgByIdentifier.owner_id) {
+          const res = await query(
+            `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, password_hash, category_selection_completed, created_at
+             FROM users WHERE id = $1 LIMIT 1`,
+            [resolvedOrgByIdentifier.owner_id]
+          );
+          if (res.rowCount && res.rowCount > 0) dbUser = res.rows[0];
+        }
+      }
+      if (!dbUser) {
+        const res = await query(
+          `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, password_hash, category_selection_completed, created_at
+           FROM users WHERE id = $1 LIMIT 1`,
+          [identifier]
+        );
+        if (res.rowCount && res.rowCount > 0) dbUser = res.rows[0];
+      }
+    } else {
+      // Try Organization slug or Contact Email
+      const orgLookup = await query(
+        `SELECT * FROM organizations WHERE LOWER(slug) = LOWER($1) OR LOWER(contact_email) = LOWER($1) LIMIT 1`,
+        [identifier]
+      );
+      if (orgLookup.rowCount && orgLookup.rowCount > 0) {
+        resolvedOrgByIdentifier = orgLookup.rows[0];
+        if (resolvedOrgByIdentifier.owner_id) {
+          const res = await query(
+            `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, password_hash, category_selection_completed, created_at
+             FROM users WHERE id = $1 LIMIT 1`,
+            [resolvedOrgByIdentifier.owner_id]
+          );
+          if (res.rowCount && res.rowCount > 0) dbUser = res.rows[0];
+        }
+      }
+      if (!dbUser) {
+        const res = await query(
+          `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, password_hash, category_selection_completed, created_at
+           FROM users WHERE LOWER(username) = LOWER($1) OR phone = $1 LIMIT 1`,
+          [identifier]
+        );
+        if (res.rowCount && res.rowCount > 0) dbUser = res.rows[0];
+      }
+    }
+
+    if (!dbUser) {
+      // Dummy compare to prevent user enumeration via timing
+      await bcrypt.compare(params.password, '$2b$10$e8Za3sP0Fk9sLdKmQ1O2U.2Z8vFm2Xl4y6H8j1K3m5n7o9P1Q3S5u');
+      await AuthService.logOrgAuthAudit(null, 'ORG_WEB_LOGIN_FAILED', {
+        identifier,
+        reason: 'ACCOUNT_NOT_FOUND',
+        ipAddress: params.ipAddress,
+      });
+      throw new AuthError('Invalid Organization ID/email or password.', 401, 'INVALID_CREDENTIALS');
+    }
+
+    if (dbUser.is_banned) {
+      await AuthService.logOrgAuthAudit(dbUser.id, 'ORG_WEB_LOGIN_BLOCKED', {
+        reason: 'ACCOUNT_BANNED',
+        ipAddress: params.ipAddress,
+      });
+      throw new AuthError('Your organization account has been suspended. Please contact support.', 403, 'ACCOUNT_BANNED');
+    }
+
+    if (!dbUser.password_hash) {
+      throw new AuthError(
+        'No password is set for this account. Please use Forgot Password to create a password.',
+        400,
+        'NO_PASSWORD_SET'
+      );
+    }
+
+    const passwordMatches = await bcrypt.compare(params.password, dbUser.password_hash);
+    if (!passwordMatches) {
+      await AuthService.logOrgAuthAudit(dbUser.id, 'ORG_WEB_LOGIN_FAILED', {
+        reason: 'INVALID_PASSWORD',
+        ipAddress: params.ipAddress,
+      });
+      throw new AuthError('Invalid Organization ID/email or password.', 401, 'INVALID_CREDENTIALS');
+    }
+
+    const user = rowToAuthUser(dbUser);
+    const organization = await AuthService.verifyOrganizationAccessForUser(user.id, user.role, resolvedOrgByIdentifier);
+    const tokens = await buildTokens(user);
+
+    AuthService.registerLoginDevice(user.id, {
+      ipAddress: params.ipAddress,
+      browser: params.userAgent,
+      deviceType: 'web',
+    }).catch(() => {});
+
+    await AuthService.logOrgAuthAudit(user.id, 'ORG_WEB_LOGIN_SUCCESS', {
+      orgId: organization.id,
+      ipAddress: params.ipAddress,
+    });
+
+    logger.info(`[AuthService] Organization web login succeeded: ${user.email} (org: ${organization.id})`);
+    return { user, tokens, organization };
+  }
+
+  /**
+   * Validates an active authenticated organization web session and returns fresh user + organization data.
+   */
+  static async getOrgWebSession(userId: string): Promise<{ user: AuthUser; organization: any }> {
+    const res = await query(
+      `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, category_selection_completed, created_at
+       FROM users WHERE id = $1 LIMIT 1`,
+      [userId]
+    );
+
+    if (!res.rowCount || res.rowCount === 0) {
+      throw new AuthError('Session user not found.', 401, 'UNAUTHORIZED');
+    }
+
+    const dbUser = res.rows[0];
+    if (dbUser.is_banned) {
+      throw new AuthError('Your organization account has been suspended.', 403, 'ACCOUNT_BANNED');
+    }
+
+    const user = rowToAuthUser(dbUser);
+    const organization = await AuthService.verifyOrganizationAccessForUser(user.id, user.role);
+    return { user, organization };
+  }
+
+  /**
+   * Verifies that the user has an approved organization administrator role and active organization record.
+   */
+  static async verifyOrganizationAccessForUser(
+    userId: string,
+    role: string,
+    preferredOrg?: any
+  ): Promise<any> {
+    let organization = preferredOrg || null;
+
+    if (!organization) {
+      const orgRes = await query(
+        `SELECT * FROM organizations
+         WHERE owner_id = $1
+            OR id IN (SELECT org_id FROM org_team_members WHERE user_id = $1)
+         ORDER BY is_verified DESC, created_at DESC
+         LIMIT 1`,
+        [userId]
+      );
+      if (orgRes.rowCount && orgRes.rowCount > 0) {
+        organization = orgRes.rows[0];
+      }
+    }
+
+    // Check verification request status (for pending/rejected messaging)
+    let latestVerif: any = null;
+    try {
+      const verifRes = await query(
+        `SELECT status, rejection_reason, organization_name
+         FROM organization_verification_requests
+         WHERE user_id = $1
+         ORDER BY created_at DESC
+         LIMIT 1`,
+        [userId]
+      );
+      if (verifRes.rowCount && verifRes.rowCount > 0) {
+        latestVerif = verifRes.rows[0];
+      }
+    } catch (_) {}
+
+    const normalizedRole = (role || '').toLowerCase();
+    const isOrgOrAdminRole = normalizedRole === 'organization' || normalizedRole === 'admin';
+
+    if (!organization) {
+      if (latestVerif?.status === 'REJECTED') {
+        throw new AuthError(
+          `Your organization application was not approved: ${latestVerif.rejection_reason || 'Please contact support.'}`,
+          403,
+          'ORG_REJECTED'
+        );
+      }
+      if (latestVerif?.status === 'PENDING') {
+        throw new AuthError(
+          'Your organization account is currently pending admin approval. You will be notified once verified.',
+          403,
+          'ORG_PENDING_APPROVAL'
+        );
+      }
+      throw new AuthError(
+        'Access denied: No organization profile is associated with this account.',
+        403,
+        'ORG_NOT_FOUND'
+      );
+    }
+
+    if (!isOrgOrAdminRole) {
+      // Check if user is an owner or admin team member of this organization
+      const isOwner = organization.owner_id === userId;
+      let isTeamAdmin = false;
+      if (!isOwner) {
+        try {
+          const memberRes = await query(
+            `SELECT role FROM org_team_members WHERE org_id = $1 AND user_id = $2 LIMIT 1`,
+            [organization.id, userId]
+          );
+          if (memberRes.rowCount && memberRes.rowCount > 0) {
+            const memberRole = (memberRes.rows[0].role || '').toLowerCase();
+            isTeamAdmin = memberRole === 'owner' || memberRole === 'admin';
+          }
+        } catch (_) {}
+      }
+      if (!isOwner && !isTeamAdmin) {
+        throw new AuthError(
+          'Access denied: Organization administrator permissions are required.',
+          403,
+          'FORBIDDEN_ROLE'
+        );
+      }
+    }
+
+    if (organization.is_verified === false && normalizedRole !== 'admin') {
+      if (latestVerif?.status === 'REJECTED') {
+        throw new AuthError(
+          `Your organization account was not approved: ${latestVerif.rejection_reason || 'Please contact support.'}`,
+          403,
+          'ORG_REJECTED'
+        );
+      }
+      throw new AuthError(
+        'Your organization account is awaiting admin approval. Access will unlock once verified.',
+        403,
+        'ORG_PENDING_APPROVAL'
+      );
+    }
+
+    return organization;
+  }
+
+  /**
+   * Records security audit log entries for organization portal authentication events.
+   */
+  static async logOrgAuthAudit(userId: string | null, action: string, details: Record<string, any> = {}) {
+    try {
+      await query(
+        `INSERT INTO audit_logs (actor_id, action, entity_type, entity_id, details)
+         VALUES ($1, $2, 'organization_auth', $3, $4)`,
+        [userId, action, details.orgId || null, JSON.stringify(details)]
+      );
+    } catch (_) {
+      // Non-fatal if audit_logs schema differs
+    }
+  }
+
 }

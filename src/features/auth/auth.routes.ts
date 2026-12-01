@@ -19,6 +19,7 @@ import {
   refreshTokenSchema,
   adminSendOtpSchema,
   adminVerifyOtpSchema,
+  orgWebLoginSchema,
 } from './auth.validator';
 
 const router = Router();
@@ -119,9 +120,16 @@ router.post(
 // ─── Protected ───────────────────────────────────────────────────────────────
 router.get('/me', authenticate, AuthController.getMe);
 
-// ─── SSO (Web Portal Handoff) ────────────────────────────────────────────────
-router.post('/sso-exchange', authenticate, AuthController.ssoExchange);
-router.post('/sso-verify', AuthController.ssoVerify);
+// ─── Independent Organization Web Portal Auth ────────────────────────────────
+router.post(
+  '/org/login',
+  authSigninRateLimiter,
+  validate(orgWebLoginSchema),
+  AuthController.orgWebLogin
+);
+router.get('/org/session', authenticate, AuthController.orgWebSession);
+router.post('/org/refresh', authSigninRateLimiter, AuthController.orgWebRefresh);
+router.post('/org/logout', AuthController.orgWebLogout);
 
 
 // ─── Super Admin OTP Endpoints ──────────────────────────────────────────────

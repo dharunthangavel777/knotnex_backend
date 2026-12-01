@@ -21,14 +21,35 @@ import { verifyAccessToken } from '../shared/utils/jwt.util';
 //  3. Development mock tokens (mock_<role>)
 // ─────────────────────────────────────────────────────────────────────────────
 
+const parseCookieValue = (cookieHeader: string | undefined, name: string): string | null => {
+  if (!cookieHeader) return null;
+  const pairs = cookieHeader.split(';');
+  for (const pair of pairs) {
+    const idx = pair.indexOf('=');
+    if (idx === -1) continue;
+    const key = pair.slice(0, idx).trim();
+    if (key === name) {
+      return decodeURIComponent(pair.slice(idx + 1).trim());
+    }
+  }
+  return null;
+};
+
+const extractTokenFromRequest = (req: Request): string | null => {
+  const authHeader = req.headers.authorization;
+  if (authHeader && authHeader.startsWith('Bearer ')) {
+    const bearer = authHeader.split('Bearer ')[1]?.trim();
+    if (bearer) return bearer;
+  }
+  return parseCookieValue(req.headers.cookie, 'knotnex_org_access');
+};
+
 export const authenticate = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
   try {
-    const authHeader = req.headers.authorization;
-    if (!authHeader || !authHeader.startsWith('Bearer ')) {
+    const token = extractTokenFromRequest(req);
+    if (!token) {
       return ApiResponse.error(res, 'Authentication token required', 401, 'UNAUTHORIZED');
     }
-
-    const token = authHeader.split('Bearer ')[1].trim();
 
 const resolveUserOrgId = async (userId: string): Promise<string | undefined> => {
   try {
@@ -217,8 +238,8 @@ const resolveUserOrgId = async (userId: string): Promise<string | undefined> => 
 // Sets req.user if token is present, continues if not.
 
 export const optionalAuthenticate = async (req: Request, res: Response, next: NextFunction): Promise<any> => {
-  const authHeader = req.headers.authorization;
-  if (!authHeader || !authHeader.startsWith('Bearer ')) {
+  const token = extractTokenFromRequest(req);
+  if (!token) {
     return next();
   }
   return authenticate(req, res, next);
