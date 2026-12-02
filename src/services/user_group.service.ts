@@ -115,6 +115,40 @@ export class UserGroupService {
     };
   }
 
+  static async listAllPublishedSubcategories() {
+    const res = await query(
+      `SELECT sc.*,
+              ug.code AS group_code,
+              ug.name AS group_name,
+              ug.account_type AS group_account_type
+       FROM user_subcategories sc
+       JOIN user_groups ug ON ug.id = sc.group_id
+       WHERE ug.status = 'PUBLISHED'
+         AND sc.status = 'PUBLISHED'
+         AND sc.is_registration_enabled = TRUE
+       ORDER BY ug.display_order ASC, sc.display_order ASC, sc.created_at ASC`
+    );
+
+    return res.rows.map((s: any) => ({
+      id: s.id,
+      groupId: s.group_id,
+      groupCode: s.group_code,
+      groupName: s.group_name,
+      accountType: s.group_account_type,
+      code: s.code,
+      name: s.name,
+      description: s.description || '',
+      icon: s.icon || 'category',
+      imageUrl: s.image_url || null,
+      eligibilityDescription: s.eligibility_description || '',
+      registrationSchema: Array.isArray(s.registration_schema) ? s.registration_schema : [],
+      requiresVerification: Boolean(s.requires_verification),
+      requiresAdminApproval: Boolean(s.requires_admin_approval),
+      canAccessOrgDashboard: Boolean(s.can_access_org_dashboard),
+      displayOrder: Number(s.display_order || 0),
+    }));
+  }
+
   static async getSubcategoryByIdOrCode(idOrCode: string) {
     const isUuid = UUID_REGEX.test(idOrCode);
     const res = await query(

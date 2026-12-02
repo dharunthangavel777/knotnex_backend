@@ -6,4 +6,5 @@ userGroupRouter.get('/', UserGroupController.listPublishedGroups);
 userGroupRouter.get('/:id/subcategories', UserGroupController.listSubcategoriesByGroup);
 
 export const userSubcategoryRouter = Router();
+userSubcategoryRouter.get('/', UserGroupController.listAllPublishedSubcategories);
 userSubcategoryRouter.get('/:id', UserGroupController.getSubcategoryDetails);

@@ -23,6 +23,15 @@ export class UserGroupController {
     }
   }
 
+  static async listAllPublishedSubcategories(_req: Request, res: Response) {
+    try {
+      const subcategories = await UserGroupService.listAllPublishedSubcategories();
+      return ApiResponse.success(res, subcategories);
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'SUBCATEGORY_FETCH_FAILED');
+    }
+  }
+
   static async getSubcategoryDetails(req: Request, res: Response) {
     try {
       const sub = await UserGroupService.getSubcategoryByIdOrCode(String(req.params.id));
