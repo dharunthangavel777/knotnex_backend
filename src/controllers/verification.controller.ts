@@ -13,6 +13,8 @@ export class VerificationController {
       const {
         organizationName,
         category,
+        userCategoryId,
+        userCategoryCode,
         organizationEmail,
         phone,
         website,
@@ -33,6 +35,8 @@ export class VerificationController {
       const result = await VerificationService.applyForVerification(userId, {
         organizationName,
         category,
+        userCategoryId,
+        userCategoryCode,
         organizationEmail,
         phone,
         website,
@@ -74,7 +78,10 @@ export class VerificationController {
         return ApiResponse.error(res, 'Authentication required', 401, 'UNAUTHORIZED');
       }
 
-      const result = await VerificationService.completeCategoryAsUser(userId);
+      const result = await VerificationService.completeCategoryAsUser(userId, {
+        userCategoryId: req.body?.userCategoryId,
+        userCategoryCode: req.body?.userCategoryCode,
+      });
       return ApiResponse.success(res, result, 'Category selection completed');
     } catch (error: any) {
       return ApiResponse.error(res, error.message, 500);

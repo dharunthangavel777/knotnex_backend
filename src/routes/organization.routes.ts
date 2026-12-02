@@ -1,13 +1,16 @@
 import { Router } from 'express';
 import { OrganizationController } from '../controllers/organization.controller';
 import { ContentModerationController } from '../controllers/content_moderation.controller';
+import { CategoryController } from '../controllers/category.controller';
 import { authenticate, optionalAuthenticate } from '../middleware/auth.middleware';
 import { requireOrgOrAdmin, requireOrganizationOwnership } from '../middleware/role.middleware';
+import { requirePermission } from '../middleware/permission.middleware';
 import { validate } from '../middleware/validator.middleware';
 import { createOrgSchema, updateOrgSchema, createReviewSchema } from '../validators/organization.validator';
 
 const router = Router();
 
+router.get('/access', authenticate, CategoryController.getOrganizationAccess);
 router.post('/', authenticate, requireOrgOrAdmin, validate(createOrgSchema), OrganizationController.createOrg);
 router.get('/', optionalAuthenticate, OrganizationController.listOrgs);
 router.get('/:id', optionalAuthenticate, OrganizationController.getOrgById);

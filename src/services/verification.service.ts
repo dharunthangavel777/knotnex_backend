@@ -2,12 +2,15 @@ import { query } from '../config/database';
 import { logger } from '../config/logger';
 import { EmailService } from '../integrations/email';
 import { NotificationService } from './notification.service';
+import { CategoryService } from './category.service';
 
 export const inMemoryVerificationRequests: any[] = [];
 
 export interface ApplyVerificationPayload {
   organizationName: string;
   category: string;
+  userCategoryId?: string;
+  userCategoryCode?: string;
   organizationEmail: string;
   phone: string;
   website?: string;
@@ -211,12 +214,35 @@ export class VerificationService {
       };
     }
 
-    // 3. Mark category selection completed on user record
+    // 3. Mark category selection completed on user record and attach pending verification category
     if (resolvedUserId) {
       await query(
         `UPDATE users SET category_selection_completed = TRUE, updated_at = NOW() WHERE id = $1`,
         [resolvedUserId]
       ).catch(() => {});
+
+      const requestedCatRef = data.userCategoryId || data.userCategoryCode || 'KNOTNEX_ORG';
+      try {
+        const matchedCat = await CategoryService.getCategoryByIdOrCode(requestedCatRef);
+        if (matchedCat && savedRequest?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(savedRequest.id))) {
+          await query(
+            `UPDATE organization_verification_requests
+             SET user_category_id = $1, user_category_code = $2
+             WHERE id = $3`,
+            [matchedCat.id, matchedCat.code, savedRequest.id]
+          ).catch(() => {});
+          savedRequest.user_category_id = matchedCat.id;
+          savedRequest.user_category_code = matchedCat.code;
+
+          await CategoryService.assignCategory({
+            userId: resolvedUserId,
+            categoryIdOrCode: matchedCat.id,
+            verificationRequestId: savedRequest.id,
+            assignmentStatus: 'PENDING_VERIFICATION',
+            remarks: `User applied for organization verification (${matchedCat.code})`,
+          }).catch(() => {});
+        }
+      } catch (_) {}
     }
 
     // Always sync to in-memory requests cache so Admin Portal always sees it
@@ -367,13 +393,47 @@ export class VerificationService {
   }
 
   /**
-   * Marks category selection completed when user chooses to continue as a general user.
+   * Marks category selection completed when user chooses to continue as a general user (or custom non-verification category).
    */
-  static async completeCategoryAsUser(userId: string) {
+  static async completeCategoryAsUser(
+    userId: string,
+    payload?: { userCategoryId?: string; userCategoryCode?: string }
+  ) {
+    const ref = payload?.userCategoryId || payload?.userCategoryCode || 'GENERAL_USER';
+    let resolvedCatId: string | null = null;
+    let resolvedCatCode = 'GENERAL_USER';
+
+    try {
+      const cat = await CategoryService.getCategoryByIdOrCode(ref);
+      if (cat && cat.status === 'PUBLISHED' && cat.accountType === 'USER') {
+        resolvedCatId = cat.id;
+        resolvedCatCode = cat.code;
+      } else {
+        const fallback = await CategoryService.getCategoryByIdOrCode('GENERAL_USER');
+        resolvedCatId = fallback?.id || null;
+        resolvedCatCode = fallback?.code || 'GENERAL_USER';
+      }
+    } catch (_) {}
+
     await query(
-      `UPDATE users SET category_selection_completed = TRUE, updated_at = NOW() WHERE id = $1`,
-      [userId]
+      `UPDATE users
+       SET category_selection_completed = TRUE,
+           user_category_id = COALESCE($2, user_category_id),
+           user_category_code = $3,
+           updated_at = NOW()
+       WHERE id = $1`,
+      [userId, resolvedCatId, resolvedCatCode]
     );
-    return { success: true };
+
+    if (resolvedCatId) {
+      await CategoryService.assignCategory({
+        userId,
+        categoryIdOrCode: resolvedCatId,
+        assignmentStatus: 'ACTIVE',
+        remarks: `Completed onboarding as ${resolvedCatCode}`,
+      }).catch(() => {});
+    }
+
+    return { success: true, categoryCode: resolvedCatCode, categoryId: resolvedCatId };
   }
 }

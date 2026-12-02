@@ -1,6 +1,8 @@
 import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
 import { ContentModerationController } from '../controllers/content_moderation.controller';
+import { CategoryController } from '../controllers/category.controller';
+import { NeedController } from '../controllers/need.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { requireAdmin } from '../middleware/role.middleware';
 
@@ -67,6 +69,24 @@ router.post('/revisions/:id/approve', AdminController.approveRevision);
 router.post('/revisions/:id/reject', AdminController.rejectRevision);
 
 router.get('/troubleshooting/deep-link', AdminController.getTroubleshootingDeepLink);
+
+// ─── User Category Management ─────────────────────────────────────────────────
+router.get('/user-categories', CategoryController.adminListCategories);
+router.post('/user-categories', CategoryController.adminCreateCategory);
+router.put('/user-categories/:id', CategoryController.adminUpdateCategory);
+router.patch('/user-categories/:id/publish', CategoryController.adminPublishCategory);
+router.patch('/user-categories/:id/disable', CategoryController.adminDisableCategory);
+router.delete('/user-categories/:id', CategoryController.adminDeleteCategory);
+
+// ─── Needs Approval & Publishing Workflow ─────────────────────────────────────
+router.get('/needs', NeedController.adminListNeeds);
+router.get('/needs/:id', NeedController.adminGetNeedDetails);
+router.post('/needs/:id/approve', NeedController.adminApproveNeed);
+router.post('/needs/:id/reject', NeedController.adminRejectNeed);
+router.post('/needs/:id/request-changes', NeedController.adminRequestChangesNeed);
+router.post('/needs/:id/publish', NeedController.adminPublishNeed);
+router.post('/needs/:id/unpublish', NeedController.adminUnpublishNeed);
+router.post('/needs/:id/close', NeedController.adminCloseNeed);
 
 router.get('/audit-logs', AdminController.getAuditLogs);
 

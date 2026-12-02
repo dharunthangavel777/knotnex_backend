@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { AuthController } from './auth.controller';
 import { validate } from '../../middleware/validator.middleware';
 import { authenticate } from '../../middleware/auth.middleware';
+import { CategoryController } from '../../controllers/category.controller';
 import {
   authOtpRateLimiter,
   authSigninRateLimiter,
@@ -119,6 +120,7 @@ router.post(
 
 // ─── Protected ───────────────────────────────────────────────────────────────
 router.get('/me', authenticate, AuthController.getMe);
+router.get('/my-permissions', authenticate, CategoryController.getMyPermissions);
 
 // ─── Independent Organization Web Portal Auth ────────────────────────────────
 router.post(

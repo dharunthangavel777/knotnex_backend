@@ -21,6 +21,7 @@ import {
 import { UserRole } from '../../types/enums';
 import { logger } from '../../config/logger';
 import bcrypt from 'bcryptjs';
+import { CategoryService } from '../../services/category.service';
 import type { AuthResponse, AuthTokens, AuthUser, InitiateSignupData } from './auth.types';
 
 export class AuthError extends Error {
@@ -864,7 +865,7 @@ export class AuthService {
     password: string;
     ipAddress?: string;
     userAgent?: string;
-  }): Promise<AuthResponse & { organization: any }> {
+  }): Promise<AuthResponse & { organization: any; access?: any }> {
     const identifier = params.identifier.trim();
     const isEmail = identifier.includes('@');
     const isUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(identifier);
@@ -967,6 +968,12 @@ export class AuthService {
     const user = rowToAuthUser(dbUser);
     const organization = await AuthService.verifyOrganizationAccessForUser(user.id, user.role, resolvedOrgByIdentifier);
     const tokens = await buildTokens(user);
+    const access = await CategoryService.resolveEffectiveAccess({
+      id: user.id,
+      role: user.role,
+      orgId: organization?.id,
+      isVerified: user.isVerified,
+    }).catch(() => null);
 
     AuthService.registerLoginDevice(user.id, {
       ipAddress: params.ipAddress,
@@ -980,13 +987,13 @@ export class AuthService {
     });
 
     logger.info(`[AuthService] Organization web login succeeded: ${user.email} (org: ${organization.id})`);
-    return { user, tokens, organization };
+    return { user, tokens, organization, access };
   }
 
   /**
    * Validates an active authenticated organization web session and returns fresh user + organization data.
    */
-  static async getOrgWebSession(userId: string): Promise<{ user: AuthUser; organization: any }> {
+  static async getOrgWebSession(userId: string): Promise<{ user: AuthUser; organization: any; access?: any }> {
     const res = await query(
       `SELECT id, firebase_uid, email, full_name, phone, role, avatar_url, is_verified, is_banned, category_selection_completed, created_at
        FROM users WHERE id = $1 LIMIT 1`,
@@ -1004,7 +1011,14 @@ export class AuthService {
 
     const user = rowToAuthUser(dbUser);
     const organization = await AuthService.verifyOrganizationAccessForUser(user.id, user.role);
-    return { user, organization };
+    const access = await CategoryService.resolveEffectiveAccess({
+      id: user.id,
+      role: user.role,
+      orgId: organization?.id,
+      isVerified: user.isVerified,
+    }).catch(() => null);
+
+    return { user, organization, access };
   }
 
   /**

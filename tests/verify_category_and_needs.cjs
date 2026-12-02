@@ -1,0 +1,286 @@
+const { describe, it, beforeEach } = require('node:test');
+const assert = require('node:assert/strict');
+
+// Inject mocked DB module into Node require cache BEFORE importing compiled services
+const dbPath = require.resolve('../dist/config/database');
+const calls = [];
+let queryHandler = async () => ({ rows: [] });
+let clientHandler = async () => ({
+  query: async () => ({ rows: [] }),
+  release: () => {},
+});
+
+require.cache[dbPath] = {
+  id: dbPath,
+  filename: dbPath,
+  loaded: true,
+  exports: {
+    query: (...args) => {
+      calls.push(args);
+      return queryHandler(...args);
+    },
+    getClient: () => clientHandler(),
+    pool: { query: () => ({ rows: [] }), on: () => {} },
+  },
+};
+
+const { CategoryService } = require('../dist/services/category.service');
+const { NeedService } = require('../dist/services/need.service');
+const { requirePermission } = require('../dist/middleware/permission.middleware');
+
+function createMockRes() {
+  const res = {
+    statusCode: 200,
+    payload: null,
+    status(code) {
+      this.statusCode = code;
+      return this;
+    },
+    json(data) {
+      this.payload = data;
+      return this;
+    },
+  };
+  return res;
+}
+
+describe('RBAC & Category Access Enforcement', () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it('blocks OTHER_ORG from needs.canCreate with 403 MODULE_PERMISSION_DENIED', async () => {
+    let step = 0;
+    queryHandler = async () => {
+      step += 1;
+      if (step === 1) {
+        return {
+          rows: [{
+            id: 'u-other',
+            email: 'college@edu.in',
+            full_name: 'ABC College',
+            role: 'organization',
+            is_verified: true,
+            is_banned: false,
+            user_category_id: 'cat-other',
+            user_category_code: 'OTHER_ORG',
+          }],
+        };
+      }
+      if (step === 2) {
+        return {
+          rows: [{
+            id: 'org-other',
+            name: 'ABC College',
+            slug: 'abc-college',
+            type: 'School',
+            is_verified: true,
+            user_category_id: 'cat-other',
+            user_category_code: 'OTHER_ORG',
+          }],
+        };
+      }
+      if (step === 3) {
+        return {
+          rows: [{
+            id: 'cat-other',
+            code: 'OTHER_ORG',
+            name: 'Other Organization',
+            account_type: 'ORGANIZATION',
+            status: 'PUBLISHED',
+            can_access_org_dashboard: true,
+          }],
+        };
+      }
+      return {
+        rows: [
+          { module_key: 'org_dashboard', can_view: true },
+          { module_key: 'events', can_view: true, can_create: true },
+          { module_key: 'needs', can_view: false, can_create: false, can_edit: false },
+        ],
+      };
+    };
+
+    const req = { user: { id: 'u-other', role: 'organization', isVerified: true } };
+    const res = createMockRes();
+    let nextCalled = false;
+
+    await requirePermission('needs', 'canCreate')(req, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.payload.error.code, 'MODULE_PERMISSION_DENIED');
+  });
+
+  it('allows KNOTNEX_ORG on needs.canCreate', async () => {
+    let step = 0;
+    queryHandler = async () => {
+      step += 1;
+      if (step === 1) {
+        return {
+          rows: [{
+            id: 'u-ngo',
+            role: 'organization',
+            is_verified: true,
+            is_banned: false,
+            user_category_id: 'cat-ngo',
+            user_category_code: 'KNOTNEX_ORG',
+          }],
+        };
+      }
+      if (step === 2) {
+        return {
+          rows: [{
+            id: 'org-ngo',
+            name: 'Inclusion NGO',
+            is_verified: true,
+            user_category_id: 'cat-ngo',
+            user_category_code: 'KNOTNEX_ORG',
+          }],
+        };
+      }
+      if (step === 3) {
+        return {
+          rows: [{
+            id: 'cat-ngo',
+            code: 'KNOTNEX_ORG',
+            name: 'KnotNex Organization',
+            account_type: 'ORGANIZATION',
+            status: 'PUBLISHED',
+            can_access_org_dashboard: true,
+          }],
+        };
+      }
+      return {
+        rows: [
+          { module_key: 'org_dashboard', can_view: true },
+          { module_key: 'needs', can_view: true, can_create: true },
+        ],
+      };
+    };
+
+    const req = { user: { id: 'u-ngo', role: 'organization', isVerified: true } };
+    const res = createMockRes();
+    let nextCalled = false;
+
+    await requirePermission('needs', 'canCreate')(req, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, true);
+    assert.equal(req.accessContext.category.code, 'KNOTNEX_ORG');
+  });
+
+  it('blocks GENERAL_USER from Org Dashboard routes cleanly with 403', async () => {
+    let step = 0;
+    queryHandler = async () => {
+      step += 1;
+      if (step === 1) return { rows: [{ id: 'u-gen', role: 'user', is_verified: true, is_banned: false, user_category_code: 'GENERAL_USER' }] };
+      if (step === 2) return { rows: [] };
+      if (step === 3) {
+        return {
+          rows: [{
+            id: 'cat-gen',
+            code: 'GENERAL_USER',
+            name: 'General User',
+            account_type: 'USER',
+            status: 'PUBLISHED',
+            can_access_org_dashboard: false,
+          }],
+        };
+      }
+      return { rows: [{ module_key: 'user_app', can_view: true }] };
+    };
+
+    const req = { user: { id: 'u-gen', role: 'user' } };
+    const res = createMockRes();
+    let nextCalled = false;
+
+    await requirePermission('events', 'canCreate')(req, res, () => {
+      nextCalled = true;
+    });
+
+    assert.equal(nextCalled, false);
+    assert.equal(res.statusCode, 403);
+    assert.equal(res.payload.error.code, 'CATEGORY_ACCESS_FORBIDDEN');
+  });
+
+  it('prevents disabling core system categories GENERAL_USER & KNOTNEX_ORG', async () => {
+    const orig = CategoryService.getCategoryByIdOrCode;
+    CategoryService.getCategoryByIdOrCode = async () => ({
+      id: 'cat-gen',
+      code: 'GENERAL_USER',
+      name: 'General User',
+      status: 'PUBLISHED',
+    });
+
+    await assert.rejects(
+      () => CategoryService.disableCategory('cat-gen', 'admin-1'),
+      /Core default system categories cannot be disabled/
+    );
+    CategoryService.getCategoryByIdOrCode = orig;
+  });
+});
+
+describe('Needs Module Lifecycle & Safeguards', () => {
+  it('enforces separate Approve & Publish (cannot publish non-approved Need)', async () => {
+    queryHandler = async () => ({
+      rows: [{
+        id: '11111111-1111-1111-1111-111111111111',
+        title: 'Assistive Tablets',
+        status: 'PENDING_APPROVAL',
+        approval_status: 'PENDING_APPROVAL',
+      }],
+    });
+
+    await assert.rejects(
+      () => NeedService.adminPublishNeed('11111111-1111-1111-1111-111111111111', 'admin-1'),
+      /Need must be Approved before it can be Published/
+    );
+  });
+
+  it('prevents over-fulfilment pledges beyond remaining units', async () => {
+    let released = false;
+    clientHandler = async () => {
+      let cStep = 0;
+      return {
+        query: async () => {
+          cStep += 1;
+          if (cStep === 1) return {}; // BEGIN
+          if (cStep === 2) {
+            return {
+              rows: [{
+                id: '22222222-2222-2222-2222-222222222222',
+                title: 'Hearing Aids',
+                status: 'PARTIALLY_FULFILLED',
+                is_published: true,
+                quantity_needed: 10,
+                quantity_fulfilled: 8,
+                unit: 'devices',
+                support_methods: ['PRODUCT', 'QUANTITY'],
+                org_name: 'Care Foundation',
+              }],
+            };
+          }
+          if (cStep === 3) return { rows: [] }; // duplicate check
+          return {}; // ROLLBACK
+        },
+        release: () => {
+          released = true;
+        },
+      };
+    };
+
+    await assert.rejects(
+      () =>
+        NeedService.supportNeed('22222222-2222-2222-2222-222222222222', 'u-supporter', {
+          supportMethod: 'QUANTITY',
+          quantityContributed: 5,
+        }),
+      /Only 2 devices remaining to fulfill this need/
+    );
+    assert.equal(released, true);
+  });
+});

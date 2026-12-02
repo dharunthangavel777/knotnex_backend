@@ -12,6 +12,7 @@ import { generateSlug } from '../utils/slug.util';
 import { logger } from '../config/logger';
 import { EmailService } from '../integrations/email';
 import { inMemoryVerificationRequests } from './verification.service';
+import { CategoryService } from './category.service';
 
 async function getCreatorUser(userId?: string): Promise<{ email: string; fullName: string } | null> {
   if (!userId) return null;
@@ -755,7 +756,7 @@ export class AdminService {
    * 4. Updates Firebase custom claims.
    * 5. Sends an in-app and push notification to the user.
    */
-  static async approveVerificationRequest(requestId: string, adminUserId?: string) {
+  static async approveVerificationRequest(requestId: string, adminUserId?: string, overrideCategoryIdOrCode?: string) {
     // 1. Fetch request (from DB or inMemoryVerificationRequests)
     let reqRes = await query(
       `SELECT * FROM organization_verification_requests WHERE id::text = $1`,
@@ -838,6 +839,25 @@ export class AdminService {
            ON CONFLICT DO NOTHING`,
           [org.id, targetUserId]
         ).catch(() => {});
+
+        // 5b. Assign Authoritative User Category (KNOTNEX_ORG / OTHER_ORG / Admin selection)
+        const inferredOrgCat =
+          overrideCategoryIdOrCode ||
+          request.user_category_id ||
+          request.user_category_code ||
+          (/college|university|school|corporate|csr|company|partner|institute/i.test(request.category || '')
+            ? 'OTHER_ORG'
+            : 'KNOTNEX_ORG');
+
+        await CategoryService.assignCategory({
+          userId: targetUserId,
+          categoryIdOrCode: inferredOrgCat,
+          orgId: org.id,
+          verificationRequestId: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(requestId)) ? requestId : null,
+          assignmentStatus: 'ACTIVE',
+          assignedBy: reviewerId,
+          remarks: `Organization approved under category ${inferredOrgCat}`,
+        }).catch(() => {});
       }
     } catch (orgErr: any) {
       logger.warn('[AdminService] Org creation notice: ' + orgErr.message);

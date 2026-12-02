@@ -24,6 +24,11 @@ import adminRoutes from './admin.routes';
 import verificationRoutes from './verification.routes';
 import emailRoutes from './email.routes';
 import healthRoutes from './health.routes';
+import categoryRoutes from './category.routes';
+import needRoutes from './need.routes';
+import { authenticate } from '../middleware/auth.middleware';
+import { requirePermission } from '../middleware/permission.middleware';
+import { NeedController } from '../controllers/need.controller';
 
 const masterRouter = Router();
 
@@ -76,6 +81,23 @@ masterRouter.use('/analytics', analyticsRoutes);
 
 // ─── Verification & Category ──────────────────────────────────────────────────
 masterRouter.use('/verifications', verificationRoutes);
+masterRouter.use('/user-categories', categoryRoutes);
+
+// ─── Needs Module (Public + Org-gated + User Support History) ────────────────
+masterRouter.use('/needs', needRoutes);
+masterRouter.get('/user/my-supported-needs', authenticate, NeedController.listMySupportedNeeds);
+masterRouter.get('/organization/needs', authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeeds);
+masterRouter.post('/organization/needs', authenticate, requirePermission('needs', 'canCreate'), NeedController.createOrgNeed);
+masterRouter.put('/organization/needs/:id', authenticate, requirePermission('needs', 'canEdit'), NeedController.updateOrgNeed);
+masterRouter.post('/organization/needs/:id/submit', authenticate, requirePermission('needs', 'canSubmit'), NeedController.submitOrgNeed);
+masterRouter.get('/organization/needs/:id/contributions', authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeedContributions);
+masterRouter.patch(
+  '/organization/needs/:id/contributions/:contributionId/verify',
+  authenticate,
+  requirePermission('needs', 'canManageApplications'),
+  NeedController.verifyOrgContribution
+);
+masterRouter.post('/organization/needs/:id/close', authenticate, requirePermission('needs', 'canEdit'), NeedController.closeOrgNeed);
 
 // ─── Admin ────────────────────────────────────────────────────────────────────
 masterRouter.use('/admin', adminRoutes);

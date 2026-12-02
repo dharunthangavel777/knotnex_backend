@@ -81,7 +81,12 @@ export class AdminController {
   static async approveVerificationRequest(req: Request, res: Response) {
     try {
       const adminUserId = (req as any).user?.id || 'admin';
-      const result = await AdminService.approveVerificationRequest(req.params.id, adminUserId);
+      const { categoryCode, categoryId } = req.body || {};
+      const result = await AdminService.approveVerificationRequest(
+        req.params.id,
+        adminUserId,
+        categoryId || categoryCode
+      );
       return ApiResponse.success(res, result, 'Verification request approved and user upgraded to organization');
     } catch (error: any) {
       return ApiResponse.error(res, error.message, 400);
