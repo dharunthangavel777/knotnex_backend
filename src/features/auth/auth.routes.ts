@@ -3,6 +3,7 @@ import { AuthController } from './auth.controller';
 import { validate } from '../../middleware/validator.middleware';
 import { authenticate } from '../../middleware/auth.middleware';
 import { CategoryController } from '../../controllers/category.controller';
+import { UserGroupController } from '../../controllers/user_group.controller';
 import {
   authOtpRateLimiter,
   authSigninRateLimiter,
@@ -120,6 +121,7 @@ router.post(
 
 // ─── Protected ───────────────────────────────────────────────────────────────
 router.get('/me', authenticate, AuthController.getMe);
+router.get('/my-category', authenticate, UserGroupController.getMyCategory);
 router.get('/my-permissions', authenticate, CategoryController.getMyPermissions);
 
 // ─── Independent Organization Web Portal Auth ────────────────────────────────

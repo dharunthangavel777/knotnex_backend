@@ -2,6 +2,7 @@ import { Router } from 'express';
 import { AdminController } from '../controllers/admin.controller';
 import { ContentModerationController } from '../controllers/content_moderation.controller';
 import { CategoryController } from '../controllers/category.controller';
+import { UserGroupController } from '../controllers/user_group.controller';
 import { NeedController } from '../controllers/need.controller';
 import { authenticate } from '../middleware/auth.middleware';
 import { requireAdmin } from '../middleware/role.middleware';
@@ -77,6 +78,21 @@ router.put('/user-categories/:id', CategoryController.adminUpdateCategory);
 router.patch('/user-categories/:id/publish', CategoryController.adminPublishCategory);
 router.patch('/user-categories/:id/disable', CategoryController.adminDisableCategory);
 router.delete('/user-categories/:id', CategoryController.adminDeleteCategory);
+
+// ─── Two-Level User Groups & Subcategories Management ─────────────────────────
+router.get('/user-groups', UserGroupController.adminListGroupsAndSubcategories);
+router.post('/user-groups', UserGroupController.adminCreateGroup);
+router.put('/user-groups/:id', UserGroupController.adminUpdateGroup);
+router.post('/user-groups/:id/subcategories', UserGroupController.adminCreateSubcategory);
+router.get('/user-groups/migration-review', UserGroupController.adminListMigrationReview);
+router.post('/user-groups/migration-review/assign', UserGroupController.adminAssignMigrationOrganization);
+
+router.put('/user-subcategories/:id', UserGroupController.adminUpdateSubcategory);
+router.patch('/user-subcategories/:id/publish', UserGroupController.adminPublishSubcategory);
+router.patch('/user-subcategories/:id/disable', UserGroupController.adminDisableSubcategory);
+router.delete('/user-subcategories/:id', UserGroupController.adminDeleteSubcategory);
+router.get('/user-subcategories/:id/permissions', UserGroupController.adminGetSubcategoryPermissions);
+router.put('/user-subcategories/:id/permissions', UserGroupController.adminUpdateSubcategoryPermissions);
 
 // ─── Needs Approval & Publishing Workflow ─────────────────────────────────────
 router.get('/needs', NeedController.adminListNeeds);

@@ -3,6 +3,7 @@ import { logger } from '../config/logger';
 import { EmailService } from '../integrations/email';
 import { NotificationService } from './notification.service';
 import { CategoryService } from './category.service';
+import { UserGroupService } from './user_group.service';
 
 export const inMemoryVerificationRequests: any[] = [];
 
@@ -11,6 +12,9 @@ export interface ApplyVerificationPayload {
   category: string;
   userCategoryId?: string;
   userCategoryCode?: string;
+  userGroupId?: string;
+  userSubcategoryId?: string;
+  userSubcategoryCode?: string;
   organizationEmail: string;
   phone: string;
   website?: string;
@@ -243,6 +247,38 @@ export class VerificationService {
           }).catch(() => {});
         }
       } catch (_) {}
+
+      // Two-level Group & Subcategory validation and attachment
+      const subRef = data.userSubcategoryId || data.userSubcategoryCode;
+      if (subRef) {
+        const sub = await UserGroupService.getSubcategoryByIdOrCode(subRef).catch(() => null);
+        if (!sub || sub.status !== 'PUBLISHED' || !sub.isRegistrationEnabled) {
+          throw Object.assign(new Error('Selected subcategory is not available for registration'), { statusCode: 400 });
+        }
+        if (data.userGroupId && sub.groupId !== data.userGroupId) {
+          throw Object.assign(new Error('Subcategory does not belong to the selected main group'), { statusCode: 400 });
+        }
+        if (savedRequest?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(savedRequest.id))) {
+          await query(
+            `UPDATE organization_verification_requests
+             SET user_group_id = $1, user_subcategory_id = $2, user_subcategory_code = $3
+             WHERE id = $4`,
+            [sub.groupId, sub.id, sub.code, savedRequest.id]
+          ).catch(() => {});
+          savedRequest.user_group_id = sub.groupId;
+          savedRequest.user_subcategory_id = sub.id;
+          savedRequest.user_subcategory_code = sub.code;
+
+          await UserGroupService.assignSubcategory({
+            userId: resolvedUserId,
+            groupId: sub.groupId,
+            subcategoryIdOrCode: sub.id,
+            verificationRequestId: savedRequest.id,
+            verificationStatus: 'PENDING_VERIFICATION',
+            remarks: `User applied for verification as ${sub.groupName} / ${sub.name}`,
+          }).catch(() => {});
+        }
+      }
     }
 
     // Always sync to in-memory requests cache so Admin Portal always sees it
@@ -397,8 +433,60 @@ export class VerificationService {
    */
   static async completeCategoryAsUser(
     userId: string,
-    payload?: { userCategoryId?: string; userCategoryCode?: string }
+    payload?: {
+      userCategoryId?: string;
+      userCategoryCode?: string;
+      userGroupId?: string;
+      userSubcategoryId?: string;
+      userSubcategoryCode?: string;
+    }
   ) {
+    // Two-level individual subcategory assignment (when provided)
+    const subRef = payload?.userSubcategoryId || payload?.userSubcategoryCode;
+    if (subRef) {
+      const sub = await UserGroupService.getSubcategoryByIdOrCode(subRef);
+      if (!sub || sub.status !== 'PUBLISHED' || !sub.isRegistrationEnabled) {
+        throw Object.assign(new Error('Selected subcategory is not published or unavailable'), { statusCode: 400 });
+      }
+      if (payload?.userGroupId && sub.groupId !== payload.userGroupId) {
+        throw Object.assign(new Error('Subcategory does not belong to selected main group'), { statusCode: 400 });
+      }
+      if (sub.requiresVerification) {
+        throw Object.assign(
+          new Error('Selected subcategory requires organization verification before activation'),
+          { statusCode: 403 }
+        );
+      }
+
+      await query(
+        `UPDATE users
+         SET category_selection_completed = TRUE,
+             user_group_id = $2,
+             user_subcategory_id = $3,
+             user_subcategory_code = $4,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId, sub.groupId, sub.id, sub.code]
+      );
+
+      await UserGroupService.assignSubcategory({
+        userId,
+        groupId: sub.groupId,
+        subcategoryIdOrCode: sub.id,
+        verificationStatus: 'ACTIVE',
+        remarks: `Completed registration as ${sub.groupName} / ${sub.name}`,
+      }).catch(() => {});
+
+      return {
+        success: true,
+        groupId: sub.groupId,
+        groupCode: sub.groupCode,
+        subcategoryId: sub.id,
+        subcategoryCode: sub.code,
+        categoryCode: sub.code,
+      };
+    }
+
     const ref = payload?.userCategoryId || payload?.userCategoryCode || 'GENERAL_USER';
     let resolvedCatId: string | null = null;
     let resolvedCatCode = 'GENERAL_USER';

@@ -26,6 +26,7 @@ import emailRoutes from './email.routes';
 import healthRoutes from './health.routes';
 import categoryRoutes from './category.routes';
 import needRoutes from './need.routes';
+import { userGroupRouter, userSubcategoryRouter } from './user_group.routes';
 import { authenticate } from '../middleware/auth.middleware';
 import { requirePermission } from '../middleware/permission.middleware';
 import { NeedController } from '../controllers/need.controller';
@@ -82,6 +83,8 @@ masterRouter.use('/analytics', analyticsRoutes);
 // ─── Verification & Category ──────────────────────────────────────────────────
 masterRouter.use('/verifications', verificationRoutes);
 masterRouter.use('/user-categories', categoryRoutes);
+masterRouter.use('/user-groups', userGroupRouter);
+masterRouter.use('/user-subcategories', userSubcategoryRouter);
 
 // ─── Needs Module (Public + Org-gated + User Support History) ────────────────
 masterRouter.use('/needs', needRoutes);

@@ -15,6 +15,9 @@ export class VerificationController {
         category,
         userCategoryId,
         userCategoryCode,
+        userGroupId,
+        userSubcategoryId,
+        userSubcategoryCode,
         organizationEmail,
         phone,
         website,
@@ -37,6 +40,9 @@ export class VerificationController {
         category,
         userCategoryId,
         userCategoryCode,
+        userGroupId,
+        userSubcategoryId,
+        userSubcategoryCode,
         organizationEmail,
         phone,
         website,
@@ -81,6 +87,9 @@ export class VerificationController {
       const result = await VerificationService.completeCategoryAsUser(userId, {
         userCategoryId: req.body?.userCategoryId,
         userCategoryCode: req.body?.userCategoryCode,
+        userGroupId: req.body?.userGroupId,
+        userSubcategoryId: req.body?.userSubcategoryId,
+        userSubcategoryCode: req.body?.userSubcategoryCode,
       });
       return ApiResponse.success(res, result, 'Category selection completed');
     } catch (error: any) {

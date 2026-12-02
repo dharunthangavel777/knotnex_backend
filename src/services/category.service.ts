@@ -696,10 +696,11 @@ export class CategoryService {
       };
     }
 
-    // Look up authoritative DB user + owned/member organization + assigned category
+    // Look up authoritative DB user + owned/member organization + assigned subcategory/category
     const userRes = await query(
       `SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_banned,
-              u.user_category_id, u.user_category_code
+              u.user_category_id, u.user_category_code,
+              u.user_group_id, u.user_subcategory_id, u.user_subcategory_code
        FROM users u
        WHERE u.id = $1 LIMIT 1`,
       [user.id]
@@ -710,7 +711,8 @@ export class CategoryService {
     let org: any = null;
     const orgQueryRes = await query(
       `SELECT o.id, o.name, o.slug, o.type, o.is_verified, o.verification_status,
-              o.user_category_id, o.user_category_code
+              o.user_category_id, o.user_category_code,
+              o.user_group_id, o.user_subcategory_id, o.user_subcategory_code
        FROM organizations o
        WHERE o.owner_id = $1
           OR EXISTS (SELECT 1 FROM org_team_members m WHERE m.org_id = o.id AND m.user_id = $1)
@@ -725,6 +727,95 @@ export class CategoryService {
 
     const effectiveRole = (dbUser?.role || user.role || 'user').toLowerCase();
     const isOrgRole = effectiveRole === 'organization' && Boolean(org) && Boolean(org.is_verified) && !dbUser?.is_banned;
+
+    // ─── TWO-LEVEL SUBCATEGORY RESOLUTION (Primary) ────────────────────────────
+    const targetSubId = isOrgRole
+      ? (org?.user_subcategory_id || dbUser?.user_subcategory_id)
+      : dbUser?.user_subcategory_id;
+
+    if (targetSubId) {
+      const subRes = await query(
+        `SELECT sc.*, ug.id AS g_id, ug.code AS g_code, ug.name AS g_name, ug.account_type AS g_account_type
+         FROM user_subcategories sc
+         JOIN user_groups ug ON ug.id = sc.group_id
+         WHERE sc.id = $1 LIMIT 1`,
+        [targetSubId]
+      ).catch(() => ({ rows: [] }));
+
+      const sub = subRes.rows[0];
+      if (sub) {
+        const permRes = await query(
+          `SELECT * FROM subcategory_permissions WHERE subcategory_id = $1`,
+          [sub.id]
+        ).catch(() => ({ rows: [] }));
+        const subPerms: Record<string, ModulePermissionDTO> = {};
+        for (const p of permRes.rows) {
+          subPerms[p.module_key] = formatPermissionRow(p);
+        }
+
+        const requiresVerif = Boolean(sub.requires_verification);
+        const canAccessOrgDashboard = Boolean(
+          !dbUser?.is_banned &&
+          sub.status === 'PUBLISHED' &&
+          sub.can_access_org_dashboard &&
+          subPerms?.org_dashboard?.canView &&
+          (!requiresVerif || isOrgRole)
+        );
+
+        const allowedModules = Object.values(subPerms)
+          .filter((p) => p.canView)
+          .map((p) => p.moduleKey);
+        const blockedModules = MODULE_KEYS.filter((k) => !subPerms[k]?.canView);
+
+        return {
+          isAdmin: false,
+          role: effectiveRole,
+          canAccessOrgDashboard,
+          isOrgVerified: Boolean(org?.is_verified),
+          verificationStatus: org?.verification_status || null,
+          group: {
+            id: sub.g_id,
+            code: sub.g_code,
+            name: sub.g_name,
+            accountType: sub.g_account_type,
+          },
+          subcategory: {
+            id: sub.id,
+            code: sub.code,
+            name: sub.name,
+            groupId: sub.g_id,
+            groupCode: sub.g_code,
+            groupName: sub.g_name,
+            status: sub.status,
+            canAccessOrgDashboard,
+          },
+          category: {
+            id: sub.id,
+            code: sub.code,
+            name: sub.name,
+            shortLabel: sub.name,
+            accountType: sub.g_account_type,
+            status: sub.status,
+            canAccessOrgDashboard,
+          },
+          organization: org
+            ? {
+                id: org.id,
+                name: org.name,
+                slug: org.slug,
+                type: org.type,
+                isVerified: Boolean(org.is_verified),
+                categoryCode: org.user_subcategory_code || sub.code,
+              }
+            : null,
+          permissions: subPerms,
+          allowedModules,
+          blockedModules,
+        };
+      }
+    }
+
+    // ─── LEGACY / FALLBACK CATEGORY RESOLUTION ─────────────────────────────────
 
     let categoryCode = 'GENERAL_USER';
     let categoryId: string | null = null;

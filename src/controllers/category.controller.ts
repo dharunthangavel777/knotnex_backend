@@ -63,6 +63,8 @@ export class CategoryController {
       return ApiResponse.success(res, {
         canAccessOrgDashboard: access.canAccessOrgDashboard,
         isVerified: access.isOrgVerified,
+        group: (access as any).group || null,
+        subcategory: (access as any).subcategory || null,
         category: access.category,
         organization: access.organization,
         permissions: access.permissions,

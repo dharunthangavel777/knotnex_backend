@@ -13,6 +13,7 @@ import { logger } from '../config/logger';
 import { EmailService } from '../integrations/email';
 import { inMemoryVerificationRequests } from './verification.service';
 import { CategoryService } from './category.service';
+import { UserGroupService } from './user_group.service';
 
 async function getCreatorUser(userId?: string): Promise<{ email: string; fullName: string } | null> {
   if (!userId) return null;
@@ -756,7 +757,12 @@ export class AdminService {
    * 4. Updates Firebase custom claims.
    * 5. Sends an in-app and push notification to the user.
    */
-  static async approveVerificationRequest(requestId: string, adminUserId?: string, overrideCategoryIdOrCode?: string) {
+  static async approveVerificationRequest(
+    requestId: string,
+    adminUserId?: string,
+    overrideCategoryIdOrCode?: string,
+    overrideSubcategoryIdOrCode?: string
+  ) {
     // 1. Fetch request (from DB or inMemoryVerificationRequests)
     let reqRes = await query(
       `SELECT * FROM organization_verification_requests WHERE id::text = $1`,
@@ -857,6 +863,24 @@ export class AdminService {
           assignmentStatus: 'ACTIVE',
           assignedBy: reviewerId,
           remarks: `Organization approved under category ${inferredOrgCat}`,
+        }).catch(() => {});
+
+        // 5c. Assign Two-Level Subcategory (requested or Admin override)
+        const targetSubRef =
+          overrideSubcategoryIdOrCode ||
+          request.user_subcategory_id ||
+          request.user_subcategory_code ||
+          (inferredOrgCat === 'OTHER_ORG' ? 'CORPORATE_ORG' : 'NGO');
+
+        await UserGroupService.assignSubcategory({
+          userId: targetUserId,
+          subcategoryIdOrCode: targetSubRef,
+          orgId: org.id,
+          verificationRequestId: /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(requestId)) ? requestId : null,
+          verificationStatus: 'ACTIVE',
+          assignedBy: reviewerId,
+          remarks: `Organization approved under subcategory ${targetSubRef}`,
+          markReviewed: true,
         }).catch(() => {});
       }
     } catch (orgErr: any) {
