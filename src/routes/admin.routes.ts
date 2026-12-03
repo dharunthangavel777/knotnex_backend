@@ -102,7 +102,14 @@ router.post('/needs/:id/reject', NeedController.adminRejectNeed);
 router.post('/needs/:id/request-changes', NeedController.adminRequestChangesNeed);
 router.post('/needs/:id/publish', NeedController.adminPublishNeed);
 router.post('/needs/:id/unpublish', NeedController.adminUnpublishNeed);
+router.post('/needs/:id/archive', NeedController.adminArchiveNeed);
 router.post('/needs/:id/close', NeedController.adminCloseNeed);
+
+// ─── Configurable Need Categories ────────────────────────────────────────────
+router.get('/need-categories', NeedController.adminListCategories);
+router.post('/need-categories', NeedController.adminCreateCategory);
+router.put('/need-categories/:id', NeedController.adminUpdateCategory);
+router.patch('/need-categories/:id/toggle', NeedController.adminToggleCategory);
 
 router.get('/audit-logs', AdminController.getAuditLogs);
 

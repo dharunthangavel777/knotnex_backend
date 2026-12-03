@@ -283,4 +283,42 @@ describe('Needs Module Lifecycle & Safeguards', () => {
     );
     assert.equal(released, true);
   });
+
+  it('blocks generic org update on PUBLISHED or APPROVED needs (enforces workflow state machine)', async () => {
+    queryHandler = async () => ({
+      rows: [{
+        id: '33333333-3333-3333-3333-333333333333',
+        org_id: 'org-1',
+        status: 'PUBLISHED',
+        quantity_needed: 10,
+        quantity_fulfilled: 0,
+      }],
+    });
+
+    await assert.rejects(
+      () => NeedService.updateOrgNeed('org-1', '33333333-3333-3333-3333-333333333333', 'u-org', { title: 'Tampered' }),
+      /cannot be edited directly/
+    );
+  });
+
+  it('prevents non-owner organization from deleting or reading another org draft need', async () => {
+    queryHandler = async () => ({ rows: [] });
+
+    await assert.rejects(
+      () => NeedService.deleteOrgDraftNeed('org-attacker', '44444444-4444-4444-4444-444444444444'),
+      /Need not found for your organization/
+    );
+  });
+
+  it('enforces mandatory rejection reason and changes feedback', async () => {
+    await assert.rejects(
+      () => NeedService.adminRejectNeed('55555555-5555-5555-5555-555555555555', 'admin-1', '   '),
+      /Rejection reason is required/
+    );
+
+    await assert.rejects(
+      () => NeedService.adminRequestChangesNeed('55555555-5555-5555-5555-555555555555', 'admin-1', ''),
+      /Feedback details are required/
+    );
+  });
 });

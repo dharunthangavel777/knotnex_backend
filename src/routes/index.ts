@@ -87,20 +87,34 @@ masterRouter.use('/user-groups', userGroupRouter);
 masterRouter.use('/user-subcategories', userSubcategoryRouter);
 
 // ─── Needs Module (Public + Org-gated + User Support History) ────────────────
+masterRouter.get('/need-categories', NeedController.listActiveCategories);
 masterRouter.use('/needs', needRoutes);
+masterRouter.get('/user/needs', NeedController.listPublicNeeds);
+masterRouter.get('/user/needs/:id', NeedController.getNeedDetails);
+masterRouter.post('/user/needs/:id/respond', authenticate, NeedController.supportNeed);
 masterRouter.get('/user/my-supported-needs', authenticate, NeedController.listMySupportedNeeds);
-masterRouter.get('/organization/needs', authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeeds);
-masterRouter.post('/organization/needs', authenticate, requirePermission('needs', 'canCreate'), NeedController.createOrgNeed);
-masterRouter.put('/organization/needs/:id', authenticate, requirePermission('needs', 'canEdit'), NeedController.updateOrgNeed);
-masterRouter.post('/organization/needs/:id/submit', authenticate, requirePermission('needs', 'canSubmit'), NeedController.submitOrgNeed);
-masterRouter.get('/organization/needs/:id/contributions', authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeedContributions);
-masterRouter.patch(
-  '/organization/needs/:id/contributions/:contributionId/verify',
-  authenticate,
-  requirePermission('needs', 'canManageApplications'),
-  NeedController.verifyOrgContribution
-);
-masterRouter.post('/organization/needs/:id/close', authenticate, requirePermission('needs', 'canEdit'), NeedController.closeOrgNeed);
+
+// Organization Needs (/organization/needs & /org/needs aliases)
+const registerOrgNeedRoutes = (prefix: string) => {
+  masterRouter.get(`${prefix}/needs`, authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeeds);
+  masterRouter.get(`${prefix}/needs/:id`, authenticate, requirePermission('needs', 'canView'), NeedController.getOrgNeedDetails);
+  masterRouter.post(`${prefix}/needs`, authenticate, requirePermission('needs', 'canCreate'), NeedController.createOrgNeed);
+  masterRouter.put(`${prefix}/needs/:id`, authenticate, requirePermission('needs', 'canEdit'), NeedController.updateOrgNeed);
+  masterRouter.delete(`${prefix}/needs/:id`, authenticate, requirePermission('needs', 'canDelete'), NeedController.deleteOrgDraftNeed);
+  masterRouter.post(`${prefix}/needs/:id/submit`, authenticate, requirePermission('needs', 'canSubmit'), NeedController.submitOrgNeed);
+  masterRouter.post(`${prefix}/needs/:id/resubmit`, authenticate, requirePermission('needs', 'canSubmit'), NeedController.resubmitOrgNeed);
+  masterRouter.post(`${prefix}/needs/:id/complete`, authenticate, requirePermission('needs', 'canEdit'), NeedController.completeOrgNeed);
+  masterRouter.get(`${prefix}/needs/:id/contributions`, authenticate, requirePermission('needs', 'canView'), NeedController.listOrgNeedContributions);
+  masterRouter.patch(
+    `${prefix}/needs/:id/contributions/:contributionId/verify`,
+    authenticate,
+    requirePermission('needs', 'canManageApplications'),
+    NeedController.verifyOrgContribution
+  );
+  masterRouter.post(`${prefix}/needs/:id/close`, authenticate, requirePermission('needs', 'canEdit'), NeedController.closeOrgNeed);
+};
+registerOrgNeedRoutes('/organization');
+registerOrgNeedRoutes('/org');
 
 // ─── Admin ────────────────────────────────────────────────────────────────────
 masterRouter.use('/admin', adminRoutes);

@@ -9,6 +9,7 @@ const router = Router();
 router.get('/', optionalAuthenticate, NeedController.listPublicNeeds);
 router.get('/my-supported', authenticate, NeedController.listMySupportedNeeds);
 router.post('/:id/support', authenticate, NeedController.supportNeed);
+router.post('/:id/respond', authenticate, NeedController.supportNeed);
 
 // Organization-gated Needs CRUD & Submission (strictly blocked for GENERAL_USER and OTHER_ORG)
 router.post('/', authenticate, requirePermission('needs', 'canCreate'), NeedController.createOrgNeed);
