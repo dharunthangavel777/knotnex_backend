@@ -369,4 +369,24 @@ export class NeedController {
       return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_NEED_CLOSE_FAILED');
     }
   }
+
+  static async adminEditNeed(req: Request, res: Response) {
+    try {
+      const actorId = (req as any).user?.id || null;
+      const item = await NeedService.adminEditNeed(String(req.params.id), req.body, actorId);
+      return ApiResponse.success(res, item, 'Need updated by Admin');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_NEED_EDIT_FAILED');
+    }
+  }
+
+  static async adminDeleteNeed(req: Request, res: Response) {
+    try {
+      const actorId = (req as any).user?.id || null;
+      const result = await NeedService.adminDeleteNeed(String(req.params.id), actorId);
+      return ApiResponse.success(res, result, 'Need deleted by Admin');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_NEED_DELETE_FAILED');
+    }
+  }
 }

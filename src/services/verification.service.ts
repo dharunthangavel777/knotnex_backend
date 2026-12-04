@@ -4,6 +4,7 @@ import { EmailService } from '../integrations/email';
 import { NotificationService } from './notification.service';
 import { CategoryService } from './category.service';
 import { UserGroupService } from './user_group.service';
+import { UserSectorService } from './user_sector.service';
 
 export const inMemoryVerificationRequests: any[] = [];
 
@@ -12,6 +13,8 @@ export interface ApplyVerificationPayload {
   category: string;
   userCategoryId?: string;
   userCategoryCode?: string;
+  userSectorId?: string;
+  userSectorCode?: string;
   userGroupId?: string;
   userSubcategoryId?: string;
   userSubcategoryCode?: string;
@@ -248,6 +251,32 @@ export class VerificationService {
         }
       } catch (_) {}
 
+      // Dynamic Sector validation & attachment (rejects deactivated sectors)
+      const sectorRef = data.userSectorId || data.userSectorCode;
+      if (sectorRef) {
+        const sector = await UserSectorService.resolveActiveSector(
+          sectorRef,
+          data.userCategoryId || data.userCategoryCode
+        );
+        if (savedRequest?.id && /^[0-9a-f]{8}-[0-9a-f]{4}-/i.test(String(savedRequest.id))) {
+          await query(
+            `UPDATE organization_verification_requests
+             SET user_sector_id = $1,
+                 user_sector_code = $2,
+                 user_category_id = COALESCE(user_category_id, $3),
+                 user_category_code = COALESCE(user_category_code, $4)
+             WHERE id = $5`,
+            [sector.id, sector.code, sector.categoryId, sector.categoryCode, savedRequest.id]
+          ).catch(() => {});
+          savedRequest.user_sector_id = sector.id;
+          savedRequest.user_sector_code = sector.code;
+        }
+        await query(
+          `UPDATE users SET user_sector_id = $1, user_sector_code = $2, updated_at = NOW() WHERE id = $3`,
+          [sector.id, sector.code, resolvedUserId]
+        ).catch(() => {});
+      }
+
       // Two-level Group & Subcategory validation and attachment
       const subRef = data.userSubcategoryId || data.userSubcategoryCode;
       if (subRef) {
@@ -436,11 +465,57 @@ export class VerificationService {
     payload?: {
       userCategoryId?: string;
       userCategoryCode?: string;
+      userSectorId?: string;
+      userSectorCode?: string;
       userGroupId?: string;
       userSubcategoryId?: string;
       userSubcategoryCode?: string;
     }
   ) {
+    // Dynamic Sector assignment for individual/general user registration
+    const sectorRef = payload?.userSectorId || payload?.userSectorCode;
+    if (sectorRef) {
+      const sector = await UserSectorService.resolveActiveSector(
+        sectorRef,
+        payload?.userCategoryId || payload?.userCategoryCode
+      );
+      const cat = await CategoryService.getCategoryByIdOrCode(sector.categoryId);
+      if (cat?.requiresVerification) {
+        throw Object.assign(
+          new Error('Selected sector requires organization verification before activation'),
+          { statusCode: 403 }
+        );
+      }
+
+      await query(
+        `UPDATE users
+         SET category_selection_completed = TRUE,
+             user_category_id = $2,
+             user_category_code = $3,
+             user_sector_id = $4,
+             user_sector_code = $5,
+             updated_at = NOW()
+         WHERE id = $1`,
+        [userId, sector.categoryId, sector.categoryCode, sector.id, sector.code]
+      );
+
+      await CategoryService.assignCategory({
+        userId,
+        categoryIdOrCode: sector.categoryId,
+        assignmentStatus: 'ACTIVE',
+        remarks: `Completed registration as ${sector.categoryName} / ${sector.name}`,
+      }).catch(() => {});
+
+      return {
+        success: true,
+        categoryId: sector.categoryId,
+        categoryCode: sector.categoryCode,
+        sectorId: sector.id,
+        sectorCode: sector.code,
+        sectorName: sector.name,
+      };
+    }
+
     // Two-level individual subcategory assignment (when provided)
     const subRef = payload?.userSubcategoryId || payload?.userSubcategoryCode;
     if (subRef) {

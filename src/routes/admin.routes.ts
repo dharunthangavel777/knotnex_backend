@@ -71,8 +71,14 @@ router.post('/revisions/:id/reject', AdminController.rejectRevision);
 
 router.get('/troubleshooting/deep-link', AdminController.getTroubleshootingDeepLink);
 
-// ─── User Category Management ─────────────────────────────────────────────────
+// ─── User Category & Sector Management ────────────────────────────────────────
 router.get('/user-categories', CategoryController.adminListCategories);
+router.get('/user-categories/three', CategoryController.adminListThreeCategoriesWithSectors);
+router.get('/user-categories/:id/sectors', CategoryController.adminListSectors);
+router.post('/user-categories/:id/sectors', CategoryController.adminCreateSector);
+router.put('/user-sectors/:id', CategoryController.adminUpdateSector);
+router.patch('/user-sectors/:id/toggle', CategoryController.adminToggleSector);
+router.delete('/user-sectors/:id', CategoryController.adminDeleteSector);
 router.post('/user-categories', CategoryController.adminCreateCategory);
 router.put('/user-categories/:id', CategoryController.adminUpdateCategory);
 router.patch('/user-categories/:id/publish', CategoryController.adminPublishCategory);
@@ -97,6 +103,8 @@ router.put('/user-subcategories/:id/permissions', UserGroupController.adminUpdat
 // ─── Needs Approval & Publishing Workflow ─────────────────────────────────────
 router.get('/needs', NeedController.adminListNeeds);
 router.get('/needs/:id', NeedController.adminGetNeedDetails);
+router.put('/needs/:id', NeedController.adminEditNeed);
+router.delete('/needs/:id', NeedController.adminDeleteNeed);
 router.post('/needs/:id/approve', NeedController.adminApproveNeed);
 router.post('/needs/:id/reject', NeedController.adminRejectNeed);
 router.post('/needs/:id/request-changes', NeedController.adminRequestChangesNeed);

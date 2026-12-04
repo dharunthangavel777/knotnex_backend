@@ -348,10 +348,13 @@ export class NeedService {
     const limit = Math.min(50, Math.max(1, Number(filters.limit || 20)));
     const offset = (page - 1) * limit;
 
-    // Strictly display ONLY published and open needs
+    // Strictly display ONLY approved-org, admin-approved, published, non-archived, open needs
     const conditions: string[] = [
+      `o.is_verified = TRUE`,
+      `n.approval_status = 'APPROVED'`,
       `n.is_published = TRUE`,
       `n.status IN ('PUBLISHED', 'PARTIALLY_FULFILLED')`,
+      `n.archived_at IS NULL`,
     ];
     const params: any[] = [];
 
@@ -472,7 +475,15 @@ export class NeedService {
     const isOwner = requester?.orgId && row.org_id === requester.orgId;
     const isAdmin = Boolean(requester?.isAdmin);
 
-    if (!isAdmin && !isOwner && (!row.is_published || !['PUBLISHED', 'PARTIALLY_FULFILLED'].includes(row.status))) {
+    if (
+      !isAdmin &&
+      !isOwner &&
+      (!row.org_verified ||
+        row.approval_status !== 'APPROVED' ||
+        !row.is_published ||
+        !['PUBLISHED', 'PARTIALLY_FULFILLED'].includes(row.status) ||
+        row.archived_at !== null)
+    ) {
       throw Object.assign(new Error('This need is not currently published'), { statusCode: 403 });
     }
 
@@ -1572,5 +1583,111 @@ export class NeedService {
     });
 
     return await this.adminGetNeedDetails(id);
+  }
+
+  static async adminEditNeed(id: string, data: any, adminId?: string | null) {
+    if (!UUID_REGEX.test(id)) {
+      throw Object.assign(new Error('Invalid need ID'), { statusCode: 400 });
+    }
+    const res = await query(`SELECT * FROM needs WHERE id = $1 LIMIT 1`, [id]);
+    if (res.rows.length === 0) throw Object.assign(new Error('Need not found'), { statusCode: 404 });
+    const need = res.rows[0];
+
+    let categoryId = need.category_id;
+    let needType = need.need_type;
+    if (data.categoryId !== undefined && data.categoryId !== null) {
+      if (UUID_REGEX.test(String(data.categoryId))) {
+        const catRes = await query(`SELECT id, name FROM need_categories WHERE id = $1 LIMIT 1`, [data.categoryId]);
+        if (catRes.rows.length > 0) {
+          categoryId = catRes.rows[0].id;
+          needType = data.needType || catRes.rows[0].name;
+        }
+      }
+    } else if (data.needType !== undefined) {
+      needType = data.needType;
+    }
+
+    const title = data.title !== undefined ? String(data.title).trim() : need.title;
+    if (!title) {
+      throw Object.assign(new Error('Need title cannot be empty'), { statusCode: 400 });
+    }
+
+    await query(
+      `UPDATE needs
+       SET title = $2,
+           short_description = $3,
+           description = $4,
+           category_id = $5,
+           need_type = $6,
+           urgency_level = $7,
+           priority = $7,
+           target_amount = $8,
+           target_quantity = $9,
+           unit_label = $10,
+           beneficiaries_count = $11,
+           city = $12,
+           state = $13,
+           location = $14,
+           deadline = $15,
+           contact_person = $16,
+           contact_email = $17,
+           contact_phone = $18,
+           admin_notes = COALESCE($19, admin_notes),
+           updated_at = NOW()
+       WHERE id = $1`,
+      [
+        id,
+        title,
+        data.shortDescription !== undefined ? data.shortDescription : need.short_description,
+        data.description !== undefined ? data.description : need.description,
+        categoryId,
+        needType,
+        data.urgencyLevel || data.priority || need.urgency_level || 'MEDIUM',
+        data.targetAmount !== undefined ? (data.targetAmount === '' || data.targetAmount === null ? null : Number(data.targetAmount)) : need.target_amount,
+        data.targetQuantity !== undefined ? (data.targetQuantity === '' || data.targetQuantity === null ? null : Number(data.targetQuantity)) : need.target_quantity,
+        data.unitLabel !== undefined ? data.unitLabel : need.unit_label,
+        data.beneficiariesCount !== undefined ? (data.beneficiariesCount === '' || data.beneficiariesCount === null ? null : Number(data.beneficiariesCount)) : need.beneficiaries_count,
+        data.city !== undefined ? data.city : need.city,
+        data.state !== undefined ? data.state : need.state,
+        data.location !== undefined ? data.location : need.location,
+        data.deadline !== undefined ? (data.deadline || null) : need.deadline,
+        data.contactPerson !== undefined ? data.contactPerson : need.contact_person,
+        data.contactEmail !== undefined ? data.contactEmail : need.contact_email,
+        data.contactPhone !== undefined ? data.contactPhone : need.contact_phone,
+        data.adminNotes !== undefined ? data.adminNotes : null,
+      ]
+    );
+
+    await recordStatusHistory({
+      needId: id,
+      previousStatus: need.status,
+      newStatus: need.status,
+      action: 'admin_edit',
+      actorId: adminId,
+      actorRole: 'admin',
+      comment: data.adminNotes || 'Need edited by Admin',
+    });
+
+    return await this.adminGetNeedDetails(id);
+  }
+
+  static async adminDeleteNeed(id: string, adminId?: string | null) {
+    if (!UUID_REGEX.test(id)) {
+      throw Object.assign(new Error('Invalid need ID'), { statusCode: 400 });
+    }
+    const res = await query(`SELECT id, title, status FROM needs WHERE id = $1 LIMIT 1`, [id]);
+    if (res.rows.length === 0) throw Object.assign(new Error('Need not found'), { statusCode: 404 });
+
+    await query(`DELETE FROM need_contributions WHERE need_id = $1`, [id]).catch(() => {});
+    await query(`DELETE FROM need_attachments WHERE need_id = $1`, [id]).catch(() => {});
+    await query(`DELETE FROM need_status_history WHERE need_id = $1`, [id]).catch(() => {});
+    await query(`DELETE FROM needs WHERE id = $1`, [id]);
+
+    return {
+      deleted: true,
+      id,
+      title: res.rows[0].title,
+      deletedBy: adminId || null,
+    };
   }
 }

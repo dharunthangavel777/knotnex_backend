@@ -1,5 +1,6 @@
 import { Request, Response } from 'express';
 import { CategoryService, MODULE_KEYS } from '../services/category.service';
+import { UserSectorService } from '../services/user_sector.service';
 import { attachAccessContext } from '../middleware/permission.middleware';
 import { ApiResponse } from '../utils/response.util';
 
@@ -146,6 +147,85 @@ export class CategoryController {
       return ApiResponse.success(res, result, 'User category deleted successfully');
     } catch (error: any) {
       return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_CATEGORY_DELETE_FAILED');
+    }
+  }
+
+  // ─── DYNAMIC SECTORS (UNDER 3 PRIMARY CATEGORIES) ─────────────────────────
+  // GET /user-sectors (Public: active sectors only)
+  static async listActiveSectors(req: Request, res: Response) {
+    try {
+      const categoryRef =
+        (typeof req.query.categoryId === 'string' && req.query.categoryId) ||
+        (typeof req.query.categoryCode === 'string' && req.query.categoryCode) ||
+        undefined;
+      const sectors = await UserSectorService.listActiveSectors(categoryRef);
+      return ApiResponse.success(res, sectors);
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'SECTOR_FETCH_FAILED');
+    }
+  }
+
+  // GET /admin/user-categories/three
+  static async adminListThreeCategoriesWithSectors(_req: Request, res: Response) {
+    try {
+      const categories = await UserSectorService.listThreeCategoriesWithSectorsAdmin();
+      return ApiResponse.success(res, {
+        categories,
+        moduleKeys: MODULE_KEYS,
+      });
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_THREE_CATEGORIES_FAILED');
+    }
+  }
+
+  // GET /admin/user-categories/:id/sectors
+  static async adminListSectors(req: Request, res: Response) {
+    try {
+      const sectors = await UserSectorService.listSectorsForCategoryAdmin(String(req.params.id));
+      return ApiResponse.success(res, sectors);
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_SECTORS_LIST_FAILED');
+    }
+  }
+
+  // POST /admin/user-categories/:id/sectors
+  static async adminCreateSector(req: Request, res: Response) {
+    try {
+      const actorId = (req as any).user?.id || null;
+      const sector = await UserSectorService.createSector(String(req.params.id), req.body, actorId);
+      return ApiResponse.created(res, sector, 'Sector created successfully');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_SECTOR_CREATE_FAILED');
+    }
+  }
+
+  // PUT /admin/user-sectors/:id
+  static async adminUpdateSector(req: Request, res: Response) {
+    try {
+      const sector = await UserSectorService.updateSector(String(req.params.id), req.body);
+      return ApiResponse.success(res, sector, 'Sector updated successfully');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_SECTOR_UPDATE_FAILED');
+    }
+  }
+
+  // PATCH /admin/user-sectors/:id/toggle
+  static async adminToggleSector(req: Request, res: Response) {
+    try {
+      const sector = await UserSectorService.toggleSectorActive(String(req.params.id), Boolean(req.body?.isActive));
+      return ApiResponse.success(res, sector, 'Sector status updated');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_SECTOR_TOGGLE_FAILED');
+    }
+  }
+
+  // DELETE /admin/user-sectors/:id
+  static async adminDeleteSector(req: Request, res: Response) {
+    try {
+      const result = await UserSectorService.deleteSector(String(req.params.id));
+      return ApiResponse.success(res, result, 'Sector deleted successfully');
+    } catch (error: any) {
+      return ApiResponse.error(res, error.message, error.statusCode || 500, 'ADMIN_SECTOR_DELETE_FAILED');
     }
   }
 }

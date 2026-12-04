@@ -25,6 +25,7 @@ require.cache[dbPath] = {
 };
 
 const { CategoryService } = require('../dist/services/category.service');
+const { UserSectorService } = require('../dist/services/user_sector.service');
 const { NeedService } = require('../dist/services/need.service');
 const { requirePermission } = require('../dist/middleware/permission.middleware');
 
@@ -319,6 +320,136 @@ describe('Needs Module Lifecycle & Safeguards', () => {
     await assert.rejects(
       () => NeedService.adminRequestChangesNeed('55555555-5555-5555-5555-555555555555', 'admin-1', ''),
       /Feedback details are required/
+    );
+  });
+
+  it('enforces 4-condition public Needs query (verified org, approved, published, not archived)', async () => {
+    calls.length = 0;
+    queryHandler = async (sql) => {
+      if (String(sql).includes('COUNT(*)')) return { rows: [{ total: 0 }] };
+      return { rows: [] };
+    };
+
+    await NeedService.listPublicNeeds({});
+    const listCall = calls.find(([sql]) => String(sql).includes('FROM needs n'));
+    assert.ok(listCall, 'listPublicNeeds executed SQL query');
+    const sql = String(listCall[0]);
+    assert.ok(sql.includes('o.is_verified = TRUE'), 'Must require approved/verified org');
+    assert.ok(sql.includes("n.approval_status = 'APPROVED'"), 'Must require Admin approval');
+    assert.ok(sql.includes('n.is_published = TRUE'), 'Must require published flag');
+    assert.ok(sql.includes('n.archived_at IS NULL'), 'Must exclude archived needs');
+  });
+
+  it('allows Admin edit and delete on Needs', async () => {
+    let step = 0;
+    queryHandler = async (sql) => {
+      step += 1;
+      const q = String(sql);
+      if (q.includes('SELECT * FROM needs WHERE id = $1')) {
+        return {
+          rows: [{
+            id: '66666666-6666-6666-6666-666666666666',
+            org_id: 'org-1',
+            title: 'Old Title',
+            short_description: 'Short',
+            description: 'Desc',
+            category_id: null,
+            need_type: 'Medical',
+            urgency_level: 'MEDIUM',
+            status: 'PENDING_APPROVAL',
+          }],
+        };
+      }
+      if (q.includes('SELECT n.*,')) {
+        return {
+          rows: [{
+            id: '66666666-6666-6666-6666-666666666666',
+            org_id: 'org-1',
+            title: 'Updated by Admin',
+            status: 'PENDING_APPROVAL',
+            is_published: false,
+            org_verified: true,
+            approval_status: 'PENDING',
+            archived_at: null,
+          }],
+        };
+      }
+      if (q.includes('SELECT id, title, status FROM needs')) {
+        return { rows: [{ id: '66666666-6666-6666-6666-666666666666', title: 'Updated by Admin', status: 'DRAFT' }] };
+      }
+      return { rows: [] };
+    };
+
+    const edited = await NeedService.adminEditNeed(
+      '66666666-6666-6666-6666-666666666666',
+      { title: 'Updated by Admin', urgencyLevel: 'HIGH' },
+      'admin-1'
+    );
+    assert.equal(edited.title, 'Updated by Admin');
+
+    const deleted = await NeedService.adminDeleteNeed('66666666-6666-6666-6666-666666666666', 'admin-1');
+    assert.equal(deleted.deleted, true);
+  });
+});
+
+describe('Dynamic Sectors under 3 Primary Categories', () => {
+  beforeEach(() => {
+    calls.length = 0;
+  });
+
+  it('rejects duplicate sector names under the same category (409)', async () => {
+    queryHandler = async (sql) => {
+      const q = String(sql);
+      if (q.includes('FROM user_categories')) {
+        return { rows: [{ id: 'cat-gen', code: 'GENERAL_USER', name: 'General Users', account_type: 'USER', status: 'PUBLISHED', permissions: [] }] };
+      }
+      if (q.includes('FROM user_sectors WHERE category_id = $1 AND LOWER(name) = LOWER($2)')) {
+        return { rows: [{ id: 'sec-1' }] };
+      }
+      return { rows: [] };
+    };
+
+    await assert.rejects(
+      () => UserSectorService.createSector('GENERAL_USER', { name: 'Artist' }),
+      (err) => err.statusCode === 409 && /already exists/.test(err.message)
+    );
+  });
+
+  it('prevents deleting a sector that has assigned users (409)', async () => {
+    queryHandler = async (sql) => {
+      const q = String(sql);
+      if (q.includes('SELECT id, name FROM user_sectors')) {
+        return { rows: [{ id: 'sec-1', name: 'NGO' }] };
+      }
+      if (q.includes('users_count')) {
+        return { rows: [{ users_count: 3, orgs_count: 1, req_count: 0 }] };
+      }
+      return { rows: [] };
+    };
+
+    await assert.rejects(
+      () => UserSectorService.deleteSector('sec-1'),
+      (err) => err.statusCode === 409 && /Deactivate it instead/.test(err.message)
+    );
+  });
+
+  it('blocks registration with a deactivated sector (400)', async () => {
+    queryHandler = async () => ({
+      rows: [{
+        id: 'sec-old',
+        code: 'GENERAL_USER_OLD',
+        name: 'Deprecated Sector',
+        is_active: false,
+        category_id: 'cat-gen',
+        category_code: 'GENERAL_USER',
+        category_name: 'General Users',
+        category_status: 'PUBLISHED',
+      }],
+    });
+
+    await assert.rejects(
+      () => UserSectorService.resolveActiveSector('sec-old', 'GENERAL_USER'),
+      (err) => err.statusCode === 400 && /deactivated/.test(err.message)
     );
   });
 });
