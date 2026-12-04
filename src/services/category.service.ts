@@ -697,19 +697,29 @@ export class CategoryService {
     }
 
     // Look up authoritative DB user + owned/member organization + assigned subcategory/category
-    const userRes = await query(
+    let userRes: any = await query(
       `SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_banned,
               u.user_category_id, u.user_category_code,
               u.user_group_id, u.user_subcategory_id, u.user_subcategory_code
        FROM users u
        WHERE u.id = $1 LIMIT 1`,
       [user.id]
-    ).catch(() => ({ rows: [] }));
+    ).catch(() => null);
+
+    if (!userRes) {
+      userRes = await query(
+        `SELECT u.id, u.email, u.full_name, u.role, u.is_verified, u.is_banned,
+                u.user_category_id, u.user_category_code
+         FROM users u
+         WHERE u.id = $1 LIMIT 1`,
+        [user.id]
+      ).catch(() => ({ rows: [] }));
+    }
 
     const dbUser = userRes.rows[0];
 
     let org: any = null;
-    const orgQueryRes = await query(
+    let orgQueryRes: any = await query(
       `SELECT o.id, o.name, o.slug, o.type, o.is_verified, o.verification_status,
               o.user_category_id, o.user_category_code,
               o.user_group_id, o.user_subcategory_id, o.user_subcategory_code
@@ -719,7 +729,19 @@ export class CategoryService {
        ORDER BY (o.owner_id = $1) DESC, o.created_at DESC
        LIMIT 1`,
       [user.id]
-    ).catch(() => ({ rows: [] }));
+    ).catch(() => null);
+
+    if (!orgQueryRes) {
+      orgQueryRes = await query(
+        `SELECT o.id, o.name, o.slug, o.type, o.is_verified, o.verification_status,
+                o.user_category_id, o.user_category_code
+         FROM organizations o
+         WHERE o.owner_id = $1
+         ORDER BY o.created_at DESC
+         LIMIT 1`,
+        [user.id]
+      ).catch(() => ({ rows: [] }));
+    }
 
     if (orgQueryRes.rows.length > 0) {
       org = orgQueryRes.rows[0];
