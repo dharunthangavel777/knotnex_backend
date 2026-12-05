@@ -48,7 +48,6 @@ export class UserSectorService {
        INNER JOIN user_categories uc ON uc.id = us.category_id
        WHERE us.is_active = TRUE
          AND uc.status = 'PUBLISHED'
-         AND uc.is_registration_enabled = TRUE
          ${filterSql}
        ORDER BY uc.display_order ASC, us.display_order ASC, us.name ASC`,
       params
