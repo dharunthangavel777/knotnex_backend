@@ -3,12 +3,7 @@
 -- Description: Unifies status constraints, adds missing columns, indexes, and FKs
 -- ═══════════════════════════════════════════════════════════════════════════════
 
--- 1. Ensure Default System Organization Exists for Resilient Fallback
-INSERT INTO organizations (id, name, slug, type, is_verified)
-VALUES ('20000000-0000-0000-0000-000000000001', 'KnotNex Verified Foundation', 'knotnex-foundation', 'NGO', true)
-ON CONFLICT (id) DO NOTHING;
-
--- 2. Jobs Status Constraint Update
+-- 1. Jobs Status Constraint Update
 ALTER TABLE jobs DROP CONSTRAINT IF EXISTS jobs_status_check;
 ALTER TABLE jobs ADD CONSTRAINT jobs_status_check
     CHECK (status IN ('draft', 'pending_verification', 'open', 'closed', 'rejected', 'paused', 'archived'));
