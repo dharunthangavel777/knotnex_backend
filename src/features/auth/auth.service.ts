@@ -667,9 +667,13 @@ export class AuthService {
     'praveen12rangasamy@gmail.com',
     'rjsanjay26@gmail.com',
     'dharunthangavel777@gmail.com',
+    'prithikavadivel02@gmail.com',
     'admin@knotnex.com',
     'support@knotnex.com',
   ];
+
+
+  
 
   static isAuthorizedAdminEmail(email: string): boolean {
     const normalized = email.toLowerCase().trim();
