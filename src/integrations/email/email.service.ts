@@ -95,7 +95,21 @@ export class EmailService {
       });
     }
 
+    const apiKey = (process.env.BREVO_API_KEY || config.brevo.apiKey || '').trim();
+
     // 1. If key is SMTP key (xsmtpsib-...)
+    if (apiKey.startsWith('xsmtpsib-') && !brevoSmtpTransporter) {
+      brevoSmtpTransporter = nodemailer.createTransport({
+        host: 'smtp-relay.brevo.com',
+        port: 587,
+        secure: false,
+        auth: {
+          user: config.brevo.fromEmail,
+          pass: apiKey,
+        },
+      });
+    }
+
     if (brevoSmtpTransporter) {
       try {
         const info = await brevoSmtpTransporter.sendMail({
@@ -114,12 +128,12 @@ export class EmailService {
     }
 
     // 2. If key is REST API key (xkeysib-...)
-    if (config.brevo.apiKey) {
+    if (apiKey) {
       try {
         const response = await fetch('https://api.brevo.com/v3/smtp/email', {
           method: 'POST',
           headers: {
-            'api-key': config.brevo.apiKey,
+            'api-key': apiKey,
             'Content-Type': 'application/json',
             'Accept': 'application/json',
           },
