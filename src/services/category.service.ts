@@ -733,7 +733,7 @@ export class CategoryService {
 
     if (!orgQueryRes) {
       orgQueryRes = await query(
-        `SELECT o.id, o.name, o.slug, o.type, o.is_verified, o.verification_status,
+        `SELECT o.id, o.name, o.slug, o.type, o.is_verified,
                 o.user_category_id, o.user_category_code
          FROM organizations o
          WHERE o.owner_id = $1
