@@ -1,4 +1,4 @@
-import { query } from '../config/database';
+import { query, getClient } from '../config/database';
 import { getPagination, buildPaginatedResult } from '../utils/pagination.util';
 import { PostType } from '../types/enums';
 import { NotificationService } from './notification.service';
@@ -11,8 +11,12 @@ import {
 // ────────────────────────────────────────────────────────────────────────────
 // Helper: build full post SELECT fragment (shared across feed / getById)
 // ────────────────────────────────────────────────────────────────────────────
+const FALLBACK_UUID = '00000000-0000-0000-0000-000000000000';
+const UUID_REGEX = /^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$/;
+const toSafeUuid = (id?: string): string => (id && UUID_REGEX.test(id) ? id : FALLBACK_UUID);
+
 const POST_SELECT = (userId: string) => {
-  const safeUserId = (userId && /^[0-9a-fA-F-]{36}$/.test(userId)) ? userId : FALLBACK_UUID;
+  const safeUserId = toSafeUuid(userId);
   return `
   SELECT
     p.*,
@@ -48,8 +52,6 @@ const POST_SELECT = (userId: string) => {
   JOIN users u ON p.author_id = u.id
 `;
 };
-
-const FALLBACK_UUID = '00000000-0000-0000-0000-000000000000';
 
 export class PostService {
   // ────────────────────────────────────────────────────────────────
@@ -195,53 +197,81 @@ export class PostService {
   }
 
   // ────────────────────────────────────────────────────────────────
-  // TOGGLE LIKE
+  // TOGGLE LIKE (atomic transaction + authoritative count sync)
   // ────────────────────────────────────────────────────────────────
   static async toggleLike(postId: string, userId: string) {
-    const check = await query(
-      `SELECT id FROM post_reactions WHERE post_id = $1 AND user_id = $2`,
-      [postId, userId]
-    );
+    const client = await getClient();
+    let liked = false;
+    let likesCount = 0;
+    let postAuthorId: string | null = null;
 
-    if ((check.rowCount ?? 0) > 0) {
-      await query(`DELETE FROM post_reactions WHERE post_id = $1 AND user_id = $2`, [postId, userId]);
-      // Keep denormalised counter in sync
-      await query(`UPDATE posts SET likes_count = GREATEST(0, likes_count - 1) WHERE id = $1`, [postId]);
-      const countRes = await query(`SELECT COUNT(*)::int AS c FROM post_reactions WHERE post_id=$1`,[postId]);
-      const likesCount = countRes.rows[0].c;
+    try {
+      await client.query('BEGIN');
 
-      // Broadcast real-time interaction to all viewers
-      broadcastPostInteraction(postId, { action: 'unlike', likesCount, userId });
+      const postLock = await client.query(
+        `SELECT author_id FROM posts WHERE id = $1 FOR UPDATE`,
+        [postId]
+      );
+      if ((postLock.rowCount ?? 0) === 0) {
+        throw new Error('Post not found');
+      }
+      postAuthorId = postLock.rows[0].author_id ?? null;
 
-      return { liked: false, likes_count: likesCount };
-    } else {
-      await query(
-        `INSERT INTO post_reactions (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+      const delRes = await client.query(
+        `DELETE FROM post_reactions WHERE post_id = $1 AND user_id = $2 RETURNING id`,
         [postId, userId]
       );
-      await query(`UPDATE posts SET likes_count = likes_count + 1 WHERE id = $1`, [postId]);
 
-      // Notify post author
-      const postRes  = await query(`SELECT author_id FROM posts WHERE id = $1`, [postId]);
-      const authorId = postRes.rows[0]?.author_id;
-      if (authorId && authorId !== userId) {
-        const actorRes  = await query(`SELECT full_name FROM users WHERE id = $1`, [userId]);
-        const actorName = actorRes.rows[0]?.full_name || 'Someone';
-        NotificationService.createNotification(
-          authorId, userId, 'like',
-          'New Like', `${actorName} liked your post.`,
-          { postId }
-        ).catch(() => {});
+      if ((delRes.rowCount ?? 0) > 0) {
+        liked = false;
+      } else {
+        await client.query(
+          `INSERT INTO post_reactions (post_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [postId, userId]
+        );
+        liked = true;
       }
 
-      const countRes = await query(`SELECT COUNT(*)::int AS c FROM post_reactions WHERE post_id=$1`,[postId]);
-      const likesCount = countRes.rows[0].c;
+      const syncRes = await client.query(
+        `UPDATE posts
+         SET likes_count = (SELECT COUNT(*)::int FROM post_reactions WHERE post_id = $1)
+         WHERE id = $1
+         RETURNING likes_count`,
+        [postId]
+      );
+      likesCount = syncRes.rows[0]?.likes_count ?? 0;
 
-      // Broadcast real-time interaction to all viewers
-      broadcastPostInteraction(postId, { action: 'like', likesCount, userId });
-
-      return { liked: true, likes_count: likesCount };
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
+
+    if (liked && postAuthorId && postAuthorId !== userId) {
+      query(`SELECT full_name FROM users WHERE id = $1`, [userId])
+        .then((actorRes) => {
+          const actorName = actorRes.rows[0]?.full_name || 'Someone';
+          return NotificationService.createNotification(
+            postAuthorId!,
+            userId,
+            'like',
+            'New Like',
+            `${actorName} liked your post.`,
+            { postId }
+          );
+        })
+        .catch(() => {});
+    }
+
+    broadcastPostInteraction(postId, {
+      action: liked ? 'like' : 'unlike',
+      likesCount,
+      userId,
+    });
+
+    return { liked, likes_count: likesCount };
   }
 
   // ────────────────────────────────────────────────────────────────
@@ -269,47 +299,89 @@ export class PostService {
   }
 
   // ────────────────────────────────────────────────────────────────
-  // TOGGLE SAVE / UNSAVE
+  // TOGGLE SAVE / UNSAVE (atomic transaction + authoritative count sync)
   // ────────────────────────────────────────────────────────────────
   static async toggleSave(userId: string, postId: string) {
-    const check = await query(
-      `SELECT id FROM saved_items WHERE user_id=$1 AND item_id=$2 AND item_type='post'`,
-      [userId, postId]
-    );
+    const client = await getClient();
+    let saved = false;
+    let saveCount = 0;
 
-    if ((check.rowCount ?? 0) > 0) {
-      await query(
-        `DELETE FROM saved_items WHERE user_id=$1 AND item_id=$2 AND item_type='post'`,
+    try {
+      await client.query('BEGIN');
+
+      const postLock = await client.query(
+        `SELECT id FROM posts WHERE id = $1 FOR UPDATE`,
+        [postId]
+      );
+      if ((postLock.rowCount ?? 0) === 0) {
+        throw new Error('Post not found');
+      }
+
+      const delRes = await client.query(
+        `DELETE FROM saved_items WHERE user_id = $1 AND item_id = $2 AND item_type = 'post' RETURNING id`,
         [userId, postId]
       );
-      await query(`UPDATE posts SET save_count = GREATEST(0, save_count - 1) WHERE id=$1`, [postId]);
-      const countRes = await query(`SELECT COUNT(*)::int AS c FROM saved_items WHERE item_id=$1 AND item_type='post'`,[postId]);
-      return { saved: false, save_count: countRes.rows[0].c };
-    } else {
-      await query(
-        `INSERT INTO saved_items (user_id, item_id, item_type) VALUES ($1,$2,'post') ON CONFLICT DO NOTHING`,
-        [userId, postId]
+
+      if ((delRes.rowCount ?? 0) > 0) {
+        saved = false;
+      } else {
+        await client.query(
+          `INSERT INTO saved_items (user_id, item_id, item_type) VALUES ($1, $2, 'post') ON CONFLICT DO NOTHING`,
+          [userId, postId]
+        );
+        saved = true;
+      }
+
+      const syncRes = await client.query(
+        `UPDATE posts
+         SET save_count = (SELECT COUNT(*)::int FROM saved_items WHERE item_id = $1 AND item_type = 'post')
+         WHERE id = $1
+         RETURNING save_count`,
+        [postId]
       );
-      await query(`UPDATE posts SET save_count = save_count + 1 WHERE id=$1`, [postId]);
-      const countRes = await query(`SELECT COUNT(*)::int AS c FROM saved_items WHERE item_id=$1 AND item_type='post'`,[postId]);
-      return { saved: true, save_count: countRes.rows[0].c };
+      saveCount = syncRes.rows[0]?.save_count ?? 0;
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
+
+    broadcastPostInteraction(postId, {
+      action: 'save',
+      savesCount: saveCount,
+      userId,
+    });
+
+    return { saved, save_count: saveCount };
   }
 
   // ────────────────────────────────────────────────────────────────
-  // SHARE POST (log + increment)
+  // SHARE POST (log + authoritative count sync)
   // ────────────────────────────────────────────────────────────────
   static async sharePost(postId: string, userId: string, platform: string = 'internal') {
     await query(
       `INSERT INTO post_shares (post_id, user_id, platform) VALUES ($1,$2,$3)`,
       [postId, userId, platform]
     );
-    await query(`UPDATE posts SET shares_count = shares_count + 1 WHERE id=$1`, [postId]);
-
-    const countRes = await query(
-      `SELECT COUNT(*)::int AS c FROM post_shares WHERE post_id=$1`, [postId]
+    const syncRes = await query(
+      `UPDATE posts
+       SET shares_count = (SELECT COUNT(*)::int FROM post_shares WHERE post_id = $1)
+       WHERE id = $1
+       RETURNING shares_count`,
+      [postId]
     );
-    return { shared: true, shares_count: countRes.rows[0].c };
+    const sharesCount = syncRes.rows[0]?.shares_count ?? 0;
+
+    broadcastPostInteraction(postId, {
+      action: 'share',
+      sharesCount,
+      userId,
+    });
+
+    return { shared: true, shares_count: sharesCount };
   }
 
   // ────────────────────────────────────────────────────────────────
@@ -392,12 +464,13 @@ export class PostService {
   // GET COMMENTS (threaded, with like counts & user's like state)
   // ────────────────────────────────────────────────────────────────
   static async getComments(postId: string, userId?: string) {
-    const safeId = userId || FALLBACK_UUID;
+    const safeId = toSafeUuid(userId);
 
     const res = await query(
       `SELECT
          c.*,
          u.full_name   AS author_name,
+         u.username    AS author_username,
          u.avatar_url  AS author_avatar,
          u.is_verified AS author_verified,
          (SELECT COUNT(*)::int FROM comment_reactions cr WHERE cr.comment_id = c.id) AS likes_count,
@@ -441,7 +514,13 @@ export class PostService {
       [postId, authorId, content, parentId || null]
     );
 
-    await query(`UPDATE posts SET comments_count = comments_count + 1 WHERE id=$1`, [postId]);
+    const syncCountRes = await query(
+      `UPDATE posts
+       SET comments_count = (SELECT COUNT(*)::int FROM post_comments WHERE post_id = $1)
+       WHERE id = $1
+       RETURNING comments_count`,
+      [postId]
+    );
 
     // Notify post author
     const postRes      = await query(`SELECT author_id FROM posts WHERE id=$1`, [postId]);
@@ -474,7 +553,7 @@ export class PostService {
 
     // Return comment enriched with author info
     const enriched = await query(
-      `SELECT c.*, u.full_name AS author_name, u.avatar_url AS author_avatar, u.is_verified AS author_verified,
+      `SELECT c.*, u.full_name AS author_name, u.username AS author_username, u.avatar_url AS author_avatar, u.is_verified AS author_verified,
               0 AS likes_count, false AS is_liked
        FROM post_comments c
        JOIN users u ON c.author_id = u.id
@@ -488,10 +567,9 @@ export class PostService {
     broadcastPostComment(postId, commentData);
 
     // Also broadcast updated comments_count
-    const postCountRes = await query(`SELECT comments_count FROM posts WHERE id=$1`, [postId]);
     broadcastPostInteraction(postId, {
       action: 'comment',
-      commentsCount: postCountRes.rows[0]?.comments_count,
+      commentsCount: syncCountRes.rows[0]?.comments_count ?? 0,
       userId: authorId,
     });
 
@@ -499,43 +577,63 @@ export class PostService {
   }
 
   // ────────────────────────────────────────────────────────────────
-  // TOGGLE COMMENT LIKE
+  // TOGGLE COMMENT LIKE (atomic transaction + authoritative count sync)
   // ────────────────────────────────────────────────────────────────
   static async toggleCommentLike(commentId: string, userId: string) {
-    const check = await query(
-      `SELECT id FROM comment_reactions WHERE comment_id=$1 AND user_id=$2`,
-      [commentId, userId]
-    );
+    const client = await getClient();
+    let liked = false;
+    let likesCount = 0;
+    let postId: string | undefined;
 
-    const commentRes = await query(`SELECT post_id FROM post_comments WHERE id=$1`, [commentId]);
-    const postId = commentRes.rows[0]?.post_id;
+    try {
+      await client.query('BEGIN');
 
-    if ((check.rowCount ?? 0) > 0) {
-      await query(`DELETE FROM comment_reactions WHERE comment_id=$1 AND user_id=$2`, [commentId, userId]);
-      await query(`UPDATE post_comments SET likes_count = GREATEST(0, likes_count-1) WHERE id=$1`, [commentId]);
-      const c = await query(`SELECT COUNT(*)::int AS cnt FROM comment_reactions WHERE comment_id=$1`,[commentId]);
-      const likesCount = c.rows[0].cnt;
-
-      if (postId) {
-        broadcastCommentReaction(postId, commentId, { likesCount, isLiked: false, userId });
+      const commentRes = await client.query(
+        `SELECT post_id FROM post_comments WHERE id = $1 FOR UPDATE`,
+        [commentId]
+      );
+      if ((commentRes.rowCount ?? 0) === 0) {
+        throw new Error('Comment not found');
       }
+      postId = commentRes.rows[0].post_id;
 
-      return { liked: false, likes_count: likesCount };
-    } else {
-      await query(
-        `INSERT INTO comment_reactions (comment_id, user_id) VALUES ($1,$2) ON CONFLICT DO NOTHING`,
+      const delRes = await client.query(
+        `DELETE FROM comment_reactions WHERE comment_id = $1 AND user_id = $2 RETURNING id`,
         [commentId, userId]
       );
-      await query(`UPDATE post_comments SET likes_count = likes_count + 1 WHERE id=$1`, [commentId]);
-      const c = await query(`SELECT COUNT(*)::int AS cnt FROM comment_reactions WHERE comment_id=$1`,[commentId]);
-      const likesCount = c.rows[0].cnt;
 
-      if (postId) {
-        broadcastCommentReaction(postId, commentId, { likesCount, isLiked: true, userId });
+      if ((delRes.rowCount ?? 0) > 0) {
+        liked = false;
+      } else {
+        await client.query(
+          `INSERT INTO comment_reactions (comment_id, user_id) VALUES ($1, $2) ON CONFLICT DO NOTHING`,
+          [commentId, userId]
+        );
+        liked = true;
       }
 
-      return { liked: true, likes_count: likesCount };
+      const syncRes = await client.query(
+        `UPDATE post_comments
+         SET likes_count = (SELECT COUNT(*)::int FROM comment_reactions WHERE comment_id = $1)
+         WHERE id = $1
+         RETURNING likes_count`,
+        [commentId]
+      );
+      likesCount = syncRes.rows[0]?.likes_count ?? 0;
+
+      await client.query('COMMIT');
+    } catch (err) {
+      await client.query('ROLLBACK').catch(() => {});
+      throw err;
+    } finally {
+      client.release();
     }
+
+    if (postId) {
+      broadcastCommentReaction(postId, commentId, { likesCount, isLiked: liked, userId });
+    }
+
+    return { liked, likes_count: likesCount };
   }
 
   // ────────────────────────────────────────────────────────────────

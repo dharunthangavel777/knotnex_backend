@@ -84,6 +84,7 @@ const resolveUserOrgId = async (userId: string): Promise<string | undefined> => 
       const decoded = verifyAccessToken(token);
       if (decoded.type === 'access') {
         let dbUser: any = null;
+        let dbQueryFailed = false;
         try {
           const userRes = await query(
             'SELECT id, firebase_uid, email, role, is_verified, is_banned FROM users WHERE id = $1 LIMIT 1',
@@ -101,12 +102,13 @@ const resolveUserOrgId = async (userId: string): Promise<string | undefined> => 
             }
           }
         } catch (dbErr: any) {
+          dbQueryFailed = true;
           logger.warn(`[AuthMiddleware] DB query note: ${dbErr.message}`);
         }
 
-        // Fallback for verified tokens to prevent spurious 401s during DB cold-starts, connection pool reconnects or spikes
-        if (!dbUser && (decoded.sub || decoded.email)) {
-          logger.warn(`[AuthMiddleware] Authenticating user (${decoded.email || decoded.sub}) directly from cryptographically verified JWT payload`);
+        // Only fall back to verified JWT payload during transient DB errors; if DB confirmed user does not exist, reject with 401 so writes cannot hit FK failures
+        if (!dbUser && dbQueryFailed && (decoded.sub || decoded.email)) {
+          logger.warn(`[AuthMiddleware] Authenticating user (${decoded.email || decoded.sub}) from verified JWT payload during transient DB error`);
           dbUser = {
             id: decoded.sub,
             firebase_uid: decoded.uid || `user_${decoded.sub}`,
@@ -115,6 +117,10 @@ const resolveUserOrgId = async (userId: string): Promise<string | undefined> => 
             is_verified: true,
             is_banned: false,
           };
+        }
+
+        if (!dbUser) {
+          return ApiResponse.error(res, 'User account not found', 401, 'ACCOUNT_NOT_FOUND');
         }
 
         if (dbUser) {
