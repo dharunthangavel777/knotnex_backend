@@ -390,15 +390,17 @@ export class ChatMediaService {
 
     const att = attRes.rows[0];
     if (att.storage_provider === 'gcs_private' && att.storage_path) {
-      try {
-        const [signedUrl] = await privateBucket.file(att.storage_path).getSignedUrl({
-          version: 'v4',
-          action: 'read',
-          expires: Date.now() + 30 * 60 * 1000,
-        });
-        return { signedUrl, expiresInSeconds: 1800, storageProvider: 'gcs_private' };
-      } catch (signErr: any) {
-        logger.warn('[ChatMediaService] getSignedUrl fell back to content stream: ' + signErr.message);
+      for (const client of [privateBucket, adcStorage.bucket(config.gcs.privateBucket)]) {
+        try {
+          const [signedUrl] = await client.file(att.storage_path).getSignedUrl({
+            version: 'v4',
+            action: 'read',
+            expires: Date.now() + 30 * 60 * 1000,
+          });
+          return { signedUrl, expiresInSeconds: 1800, storageProvider: 'gcs_private' };
+        } catch (signErr: any) {
+          logger.warn('[ChatMediaService] getSignedUrl attempt failed: ' + signErr.message);
+        }
       }
     }
 
@@ -407,6 +409,30 @@ export class ChatMediaService {
       expiresInSeconds: 3600,
       storageProvider: att.storage_provider || 'local_private',
     };
+  }
+
+  private static async resolveReadableGcsFile(bucketName: string, storagePath: string) {
+    const primaryBucket = bucketName === config.gcs.mediaBucket ? mediaBucket : privateBucket;
+    const candidates = [primaryBucket, adcStorage.bucket(bucketName)];
+    let lastError: any = null;
+
+    for (const bucket of candidates) {
+      try {
+        const file = bucket.file(storagePath);
+        const [exists] = await file.exists();
+        if (!exists) continue;
+        const [metadata] = await file.getMetadata();
+        return { file, metadata };
+      } catch (err: any) {
+        lastError = err;
+        logger.warn(`[ChatMediaService] GCS read attempt failed for ${bucketName}/${storagePath}: ${err.message}`);
+      }
+    }
+
+    if (lastError) {
+      throw lastError;
+    }
+    return null;
   }
 
   private static async streamByProvider(
@@ -467,10 +493,9 @@ export class ChatMediaService {
     }
 
     if ((provider === 'gcs_private' || provider === 'gcs_public') && params.storagePath) {
-      const bucket = provider === 'gcs_public' ? mediaBucket : privateBucket;
-      const gcsFile = bucket.file(params.storagePath);
-      const [exists] = await gcsFile.exists();
-      if (!exists) {
+      const bucketName = provider === 'gcs_public' ? config.gcs.mediaBucket : config.gcs.privateBucket;
+      const resolvedGcs = await this.resolveReadableGcsFile(bucketName, params.storagePath);
+      if (!resolvedGcs) {
         res.status(404).json({
           success: false,
           error: { code: 'FILE_MISSING', message: 'Media file not found in cloud storage' },
@@ -478,7 +503,7 @@ export class ChatMediaService {
         return;
       }
 
-      const [metadata] = await gcsFile.getMetadata();
+      const { file: gcsFile, metadata } = resolvedGcs;
       const totalSize = Number(metadata.size || params.fileSizeBytes || 0);
       const contentType = metadata.contentType || params.mimeType;
       const rangeHeader = req.headers.range;
