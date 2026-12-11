@@ -926,10 +926,10 @@ export class NeedService {
         await client.query(
           `UPDATE needs
            SET quantity_fulfilled = $1, amount_raised = $2, status = $3,
-               fulfilled_at = CASE WHEN $3 = 'FULFILLED' THEN COALESCE(fulfilled_at, NOW()) ELSE NULL END,
+               fulfilled_at = CASE WHEN $5 THEN COALESCE(fulfilled_at, NOW()) ELSE NULL END,
                updated_at = NOW()
            WHERE id = $4`,
-          [updatedQty, updatedAmt, nextNeedStatus, needId]
+          [updatedQty, updatedAmt, nextNeedStatus, needId, nextNeedStatus === 'FULFILLED']
         );
       }
 
@@ -1096,11 +1096,11 @@ export class NeedService {
          SET quantity_fulfilled = $1,
              amount_raised = $2,
              status = $3,
-             fulfilled_at = CASE WHEN $3 = 'FULFILLED' THEN NOW() ELSE fulfilled_at END,
+             fulfilled_at = CASE WHEN $5 THEN NOW() ELSE fulfilled_at END,
              updated_at = NOW()
          WHERE id = $4
          RETURNING *`,
-        [newQtyFulfilled, newAmtRaised, nextNeedStatus, needId]
+        [newQtyFulfilled, newAmtRaised, nextNeedStatus, needId, nextNeedStatus === 'FULFILLED']
       );
 
       await client.query('COMMIT');
