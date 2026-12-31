@@ -12,8 +12,8 @@ import {
 const router = Router();
 
 // ── Feed & Discovery ─────────────────────────────────────────────────────────
-router.get('/feed',              authenticate, feedRateLimiter, PostController.getFeed);
-router.get('/reels',             authenticate, feedRateLimiter, PostController.getReels);
+router.get('/feed',              optionalAuthenticate, feedRateLimiter, PostController.getFeed);
+router.get('/reels',             optionalAuthenticate, feedRateLimiter, PostController.getReels);
 router.get('/saved',             authenticate,                  PostController.getSavedPosts);
 
 // ── Batch Views (Must be registered before /:id) ────────────────────────────
